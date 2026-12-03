@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../ai/policy.dart';
 import '../../net/lan_transport.dart';
 import '../../net/protocol.dart';
+import '../../net/room_foreground_service.dart';
 import '../../net/room_host.dart';
 import '../../net/transport.dart';
 import '../../state/multiplayer_controller.dart';
@@ -587,6 +588,10 @@ Future<void> launchLanHostRoom({
     hapticsEnabled: hapticsEnabled,
   );
   try {
+    await RoomForegroundServiceBridge.start(
+      roomCode: host.roomCode,
+      isHost: true,
+    );
     await ctrl.start();
     if (!context.mounted) {
       await ctrl.leaveAndDispose();
@@ -599,5 +604,6 @@ Future<void> launchLanHostRoom({
     );
   } finally {
     await ctrl.leaveAndDispose();
+    await RoomForegroundServiceBridge.stop();
   }
 }

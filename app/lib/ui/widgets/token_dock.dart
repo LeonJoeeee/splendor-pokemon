@@ -107,7 +107,8 @@ class BottomTrainerDock extends StatelessWidget {
             _MyTrainerStatusRow(
               player: viewer,
               isMyTurn: myTurn,
-              localVideoPreview: localVideoPreview,
+              localVideoPreview:
+                  controller.localCameraOn ? localVideoPreview : null,
               onOpenReserved: onOpenReserved,
               onOpenTeam: onOpenTeam,
             ),

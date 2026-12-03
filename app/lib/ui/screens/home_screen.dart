@@ -12,6 +12,7 @@ import '../theme.dart';
 import '../widgets/player_drawers.dart';
 import '../widgets/pokeball_widget.dart';
 import 'game_screen.dart';
+import 'remote_room_flow.dart';
 import 'room_screens.dart';
 import 'solo_setup_screen.dart';
 
@@ -67,20 +68,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  Future<void> _openHostRoomFlow({RoomHost? restored}) async {
-    if (restored != null) {
-      await launchLanHostRoom(
-        context: context,
-        hostName: _settings.playerName,
-        hostClientId: _settings.deviceClientId,
-        hapticsEnabled: _settings.hapticsEnabled,
-        checkpointStore: _checkpointStore,
-        restoredHost: restored,
-      );
-      await _reload();
-      return;
-    }
-
+  Future<void> _openHostRoomFlow({Map<String, dynamic>? checkpointData}) async {
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -91,24 +79,26 @@ class _HomeScreenState extends State<HomeScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                '选择手机开房方式',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+              Text(
+                checkpointData != null
+                    ? '恢复房间 ${checkpointData['roomCode']} 的联机通道'
+                    : '选择手机开房方式',
+                style:
+                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 12),
-              if (widget.onHostRemoteRoom != null)
-                ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  tileColor: AppPalette.surface,
-                  leading: const Icon(Icons.cell_tower_rounded,
-                      color: AppPalette.cyanEvo),
-                  title: const Text('国内 4G/5G 远程开房（含语音/摄像头）'),
-                  subtitle: const Text('4 人异地手机流量直连，本机担任房主裁判'),
-                  onTap: () => Navigator.of(ctx).pop('remote'),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
                 ),
-              if (widget.onHostRemoteRoom != null) const SizedBox(height: 10),
+                tileColor: AppPalette.surface,
+                leading: const Icon(Icons.cell_tower_rounded,
+                    color: AppPalette.cyanEvo),
+                title: const Text('国内 4G/5G 远程开房（含语音/摄像头）'),
+                subtitle: const Text('4 人异地手机流量直连，本机担任房主裁判'),
+                onTap: () => Navigator.of(ctx).pop('remote'),
+              ),
+              const SizedBox(height: 10),
               ListTile(
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
@@ -127,8 +117,27 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     if (!mounted || choice == null) return;
-    if (choice == 'remote' && widget.onHostRemoteRoom != null) {
-      await widget.onHostRemoteRoom!(_settings);
+    // Instantiate restored RoomHost ONLY after the user commits to a transport
+    // so dismissing the picker never starts background timers or mutates checkpoints.
+    final restored = checkpointData != null
+        ? RoomHost.tryRestoreFromCheckpoint(
+            checkpointData,
+            checkpointStore: _checkpointStore,
+          )
+        : null;
+    if (choice == 'remote') {
+      if (widget.onHostRemoteRoom != null) {
+        restored?.dispose();
+        await widget.onHostRemoteRoom!(_settings);
+      } else {
+        await launchRemoteHostRoom(
+          context: context,
+          settings: _settings,
+          settingsStore: widget.settingsStore,
+          checkpointStore: _checkpointStore,
+          restoredHost: restored,
+        );
+      }
     } else if (choice == 'lan') {
       await launchLanHostRoom(
         context: context,
@@ -136,7 +145,10 @@ class _HomeScreenState extends State<HomeScreen> {
         hostClientId: _settings.deviceClientId,
         hapticsEnabled: _settings.hapticsEnabled,
         checkpointStore: _checkpointStore,
+        restoredHost: restored,
       );
+    } else {
+      restored?.dispose();
     }
     await _reload();
   }
@@ -148,9 +160,18 @@ class _HomeScreenState extends State<HomeScreen> {
           playerName: _settings.playerName,
           clientId: _settings.deviceClientId,
           hapticsEnabled: _settings.hapticsEnabled,
-          onJoinRemoteCode: widget.onJoinRemoteRoom != null
-              ? (code) => widget.onJoinRemoteRoom!(_settings, code)
-              : null,
+          onJoinRemoteCode: (code) async {
+            if (widget.onJoinRemoteRoom != null) {
+              await widget.onJoinRemoteRoom!(_settings, code);
+            } else {
+              await launchRemoteGuestRoom(
+                context: context,
+                settings: _settings,
+                settingsStore: widget.settingsStore,
+                rawCodeOrInvite: code,
+              );
+            }
+          },
         ),
       ),
     );
@@ -220,6 +241,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openSettingsSheet() async {
     final nameCtrl = TextEditingController(text: _settings.playerName);
+    final appIdCtrl = TextEditingController(text: _settings.agoraAppId);
     var haptics = _settings.hapticsEnabled;
 
     await showModalBottomSheet<void>(
@@ -240,7 +262,7 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  '偏好设置',
+                  '偏好与远程通道设置',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 12),
@@ -249,6 +271,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   maxLength: 10,
                   decoration: const InputDecoration(
                     labelText: '默认训练家昵称',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: appIdCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '声网远程语音/视频 AppID（可选）',
+                    helperText: '在 console.shengwang.cn 免费新建“调试模式”项目获取 32 位 AppID',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -267,6 +298,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ? '小智'
                           : nameCtrl.text.trim(),
                       hapticsEnabled: haptics,
+                      agoraAppId: appIdCtrl.text.trim(),
                     );
                     await widget.settingsStore.save(next);
                     if (!ctx.mounted) return;
@@ -282,6 +314,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     nameCtrl.dispose();
+    appIdCtrl.dispose();
   }
 
   @override
@@ -347,15 +380,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         title: '恢复主持中的房间',
                         subtitle:
                             '房间号 ${_hostCheckpoint!['roomCode']} · 好友可原座重连继续',
-                        onTap: () {
-                          final restored = RoomHost.tryRestoreFromCheckpoint(
-                            _hostCheckpoint!,
-                            checkpointStore: _checkpointStore,
-                          );
-                          if (restored != null) {
-                            _openHostRoomFlow(restored: restored);
-                          }
-                        },
+                        onTap: () => _openHostRoomFlow(
+                          checkpointData: _hostCheckpoint,
+                        ),
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -394,7 +421,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             icon: Icons.cell_tower_rounded,
                             accent: AppPalette.cyanEvo,
                             title: '创建房间',
-                            subtitle: '手机当房主 · 4人开房',
+                            subtitle: '手机当房主 · 4人开麦',
                             onTap: () => _openHostRoomFlow(),
                           ),
                         ),

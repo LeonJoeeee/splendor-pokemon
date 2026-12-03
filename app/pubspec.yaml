@@ -37,6 +37,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   path_provider: ^2.1.6
   shared_preferences: ^2.5.6
+  agora_rtc_engine: ^6.6.4
+  permission_handler: ^13.0.2
 
 dev_dependencies:
   flutter_test:

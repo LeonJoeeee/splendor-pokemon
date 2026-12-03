@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.leonjoe.splendor_pokemon"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

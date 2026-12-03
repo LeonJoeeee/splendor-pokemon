@@ -21,6 +21,20 @@ class SeatMediaStatus {
     this.speaking = false,
     this.rtcUid,
   });
+
+  @override
+  bool operator ==(Object other) =>
+      other is SeatMediaStatus &&
+      seatIndex == other.seatIndex &&
+      connected == other.connected &&
+      micMuted == other.micMuted &&
+      cameraOn == other.cameraOn &&
+      speaking == other.speaking &&
+      rtcUid == other.rtcUid;
+
+  @override
+  int get hashCode =>
+      Object.hash(seatIndex, connected, micMuted, cameraOn, speaking, rtcUid);
 }
 
 abstract class GameSessionController extends ChangeNotifier {

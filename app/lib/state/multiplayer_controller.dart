@@ -3,6 +3,8 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
+
 import '../ai/policy.dart';
 import '../engine/engine.dart';
 import '../net/compact_codec.dart';
@@ -129,7 +131,8 @@ class MultiplayerRoomController extends GameSessionController {
     final mc = mediaController;
     if (mc == null) return;
     _subs['media'] = mc.mediaUpdates.listen((map) {
-      _seatMedia = map;
+      if (mapEquals(_seatMedia, map)) return;
+      _seatMedia = Map<int, SeatMediaStatus>.unmodifiable(map);
       notifyListeners();
     });
   }
@@ -484,12 +487,25 @@ class MultiplayerRoomController extends GameSessionController {
     switch (msg.type) {
       case 'ack':
         final rid = msg.body['rid'] as String?;
-        if (rid != null) _clearPendingReq(rid);
+        // On broadcast transports (Agora DataStream), ignore ACKs addressed to other guests.
+        if (rid == null || rid != _pendingReqId) return;
+        final wasJoin = _pendingReqMsg?.type == 'join';
+        _clearPendingReq(rid);
         final ok = (msg.body['ok'] as bool?) ?? false;
+        final err = msg.body['e'] as String?;
         final seat = (msg.body['s'] as num?)?.toInt();
         if (seat != null) _mySeatIdx = seat;
         if (!ok) {
-          _errorMessage = (msg.body['e'] as String?) ?? '操作失败';
+          _errorMessage = err ?? '操作失败';
+          if (wasJoin) {
+            // Rejected joiner must immediately leave RTC/network channel so they
+            // do not remain in the room's live voice conversation.
+            _connState = TransportConnectionState.disconnected;
+            unawaited(_disconnectRejectedGuest());
+          } else if (err == '尚未加入房间') {
+            // Host likely restarted and cleared its peer map; re-send JOIN to rebind!
+            _sendJoinRequest();
+          }
         }
         notifyListeners();
 
@@ -505,7 +521,10 @@ class MultiplayerRoomController extends GameSessionController {
         _canStart = (msg.body['cs'] as bool?) ?? false;
         _started = (msg.body['st'] as bool?) ?? false;
         if (!_started) _guestGame = null;
-        _updateMySeatFromSeats();
+        final confirmed = _updateMySeatFromSeats();
+        if (confirmed && _pendingReqMsg?.type == 'join') {
+          _clearPendingReq(_pendingReqId!);
+        }
         notifyListeners();
 
       case 'state':
@@ -527,25 +546,45 @@ class MultiplayerRoomController extends GameSessionController {
         _guestDrawCounts = decoded.drawPileCounts;
         _started = true;
         _statusBanner = msg.body['b'] as String?;
-        _updateMySeatFromSeats();
+        final confirmed = _updateMySeatFromSeats();
+        if (confirmed && _pendingReqMsg?.type == 'join') {
+          _clearPendingReq(_pendingReqId!);
+        }
         _resetDrafts();
         notifyListeners();
 
       case 'hb':
         final hostV = (msg.body['v'] as num).toInt();
-        if (hostV > _version && _pendingReqId == null) {
+        if (_mySeatIdx != null && hostV > _version && _pendingReqId == null) {
           _sendSyncRequest();
         }
     }
   }
 
-  void _updateMySeatFromSeats() {
+  Future<void> _disconnectRejectedGuest() async {
+    try {
+      await _guestTransport?.close();
+    } catch (_) {}
+    try {
+      await mediaController?.dispose();
+    } catch (_) {}
+  }
+
+  /// Updates [_mySeatIdx] from incoming seat list. Returns true ONLY when the
+  /// host has actively bound THIS live session (connected == true and matching
+  /// rtcUid when media is active), preventing stale disconnected seat snapshots
+  /// from prematurely cancelling a reconnect JOIN retry under packet loss.
+  bool _updateMySeatFromSeats() {
+    final expectedUid = mediaController?.localUid;
     for (final s in _seats) {
       if (s.clientId == localClientId) {
         _mySeatIdx = s.idx;
-        return;
+        if (!s.connected) return false;
+        if (expectedUid != null && s.rtcUid != expectedUid) return false;
+        return true;
       }
     }
+    return false;
   }
 
   // ---- Shared tabletop draft & action controls ----
