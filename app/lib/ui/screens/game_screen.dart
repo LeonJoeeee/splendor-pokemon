@@ -1,0 +1,785 @@
+// Unified portrait mobile tabletop screen shared by Solo and Multiplayer sessions.
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+
+import '../../engine/engine.dart';
+import '../../state/game_session.dart';
+import '../theme.dart';
+import '../widgets/card_action_sheet.dart';
+import '../widgets/card_tile.dart';
+import '../widgets/opponent_bar.dart';
+import '../widgets/player_drawers.dart';
+import '../widgets/token_dock.dart';
+
+class GameScreen extends StatefulWidget {
+  final GameSessionController controller;
+  final VoidCallback onExit;
+  final VoidCallback? onRematch;
+  final VideoBubbleBuilder? videoBuilder;
+  final Widget? localVideoPreview;
+
+  const GameScreen({
+    super.key,
+    required this.controller,
+    required this.onExit,
+    this.onRematch,
+    this.videoBuilder,
+    this.localVideoPreview,
+  });
+
+  @override
+  State<GameScreen> createState() => _GameScreenState();
+}
+
+class _GameScreenState extends State<GameScreen> {
+  GameSessionController get c => widget.controller;
+
+  Set<String> _evolutionTargetIds(GameState game, PlayerState? viewer) {
+    if (viewer == null) return const {};
+    final ids = <String>{};
+    for (final evo in legalEvolutions(game, viewer)) {
+      ids.add(evo.toCardId);
+    }
+    return ids;
+  }
+
+  void _openCardSheet(CardDef card, {required bool fromReserved}) {
+    showCardActionSheet(
+      context: context,
+      controller: c,
+      card: card,
+      fromReserved: fromReserved,
+      onBuy: () {
+        if (c.hapticsEnabled) HapticFeedback.mediumImpact();
+        final viewer = c.viewerIndex != null
+            ? c.game.players[c.viewerIndex!]
+            : null;
+        final buy = viewer != null
+            ? buildBuyAction(viewer, card, fromReserved: fromReserved)
+            : null;
+        if (buy != null) c.dispatchAction(buy);
+      },
+      onReserve: fromReserved
+          ? null
+          : () {
+              if (c.hapticsEnabled) HapticFeedback.lightImpact();
+              c.dispatchAction(ReserveAction.board(card.id));
+            },
+    );
+  }
+
+  void _confirmBlindReserve(int stage) {
+    final pile = PileKey.fromStage(stage);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => ListenableBuilder(
+        listenable: c,
+        builder: (ctx, _) {
+          final game = c.game;
+          final viewer =
+              c.viewerIndex != null ? game.players[c.viewerIndex!] : null;
+          final remaining = c.deckRemaining(pile);
+          final canActMain =
+              c.isMyTurn && !game.awaitingDiscard && !game.awaitingEvolve;
+          final canReserve = canActMain &&
+              remaining > 0 &&
+              viewer != null &&
+              viewer.reserved.length < maxReserved;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '第 $stage 阶牌库（剩余 $remaining 张）',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '盲订将从牌库顶暗抽 1 张加入你的预订区（对手看不到卡面）${game.tokenPool.master > 0 ? "，并获得 1 颗大师球" : "（当前无剩余大师球）"}。',
+                    style: const TextStyle(color: AppPalette.textSecondary),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: canReserve
+                        ? () {
+                            Navigator.of(ctx).pop();
+                            if (c.hapticsEnabled) HapticFeedback.lightImpact();
+                            c.dispatchAction(ReserveAction.deck(stage));
+                          }
+                        : null,
+                    icon: const Icon(Icons.bookmark_add),
+                    label: Text(
+                      remaining <= 0
+                          ? '该层牌库已空'
+                          : canReserve
+                              ? '盲订第 $stage 阶牌库顶'
+                              : !canActMain
+                                  ? '等待你的回合'
+                                  : '预订区已满（3/3）',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openGameMenu() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (c.roomCode != null)
+              ListTile(
+                leading: const Icon(Icons.meeting_room_rounded,
+                    color: AppPalette.gold),
+                title: Text('房间号：${c.roomCode}'),
+                subtitle: const Text('轻点复制发给好友'),
+                trailing: const Icon(Icons.copy, size: 18),
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: c.roomCode!));
+                  Navigator.of(ctx).pop();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('已复制房间号')),
+                  );
+                },
+              ),
+            if (c.hasMediaControls)
+              ListTile(
+                leading: Icon(
+                  c.localSpeakerOn
+                      ? Icons.volume_up_rounded
+                      : Icons.hearing_rounded,
+                ),
+                title: Text(c.localSpeakerOn ? '当前：扬声器外放' : '当前：听筒/耳机'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  c.toggleSpeaker();
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.menu_book_rounded),
+              title: const Text('规则速查'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                showQuickRulesSheet(context);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.history_rounded),
+              title: const Text('本局记录'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _showLogSheet();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.exit_to_app_rounded,
+                  color: Colors.redAccent),
+              title: Text(
+                c.isOnline ? '离开房间返回首页' : '保存并返回首页',
+                style: const TextStyle(color: Colors.redAccent),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                widget.onExit();
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showLogSheet() {
+    final logs = c.game.log.reversed.toList();
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: SizedBox(
+          height: 360,
+          child: logs.isEmpty
+              ? const Center(
+                  child: Text(
+                    '暂无对局记录',
+                    style: TextStyle(color: AppPalette.textSecondary),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: logs.length,
+                  separatorBuilder: (_, _) => const Divider(height: 12),
+                  itemBuilder: (_, i) => Text(
+                    logs[i],
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        final game = c.game;
+        final viewer =
+            c.viewerIndex != null ? game.players[c.viewerIndex!] : null;
+        final evoTargets = _evolutionTargetIds(game, viewer);
+        final canReserve = c.isMyTurn &&
+            !game.awaitingDiscard &&
+            !game.awaitingEvolve &&
+            viewer != null &&
+            viewer.reserved.length < maxReserved;
+
+        return Scaffold(
+          backgroundColor: AppPalette.bgDeep,
+          body: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [AppPalette.bgDeep, AppPalette.bgMid],
+              ),
+            ),
+            child: SafeArea(
+              child: Stack(
+                children: [
+                  Column(
+                    children: [
+                      // 1. Top opponents & voice/camera controls.
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+                        child: OpponentTopBar(
+                          controller: c,
+                          videoBuilder: widget.videoBuilder,
+                          onTapPlayer: (idx) => showPlayerInspectorSheet(
+                            context: context,
+                            player: game.players[idx],
+                            isSelf: idx == c.viewerIndex,
+                            enlargedVideo:
+                                widget.videoBuilder?.call(context, idx, true),
+                          ),
+                          onOpenMenu: _openGameMenu,
+                        ),
+                      ),
+
+                      // 2. Turn banner + Rare & Legendary special cards row.
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 2, 8, 5),
+                        child: Column(
+                          children: [
+                            _TurnTickerStrip(controller: c),
+                            const SizedBox(height: 5),
+                            SizedBox(
+                              height: 60,
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: SpecialCardTile(
+                                      card:
+                                          game.decks[PileKey.legendary]!.faceUp.first,
+                                      deckRemaining:
+                                          c.deckRemaining(PileKey.legendary),
+                                      isLegendary: true,
+                                      affordable: viewer != null &&
+                                          game.decks[PileKey.legendary]!.faceUp
+                                                  .first !=
+                                              null &&
+                                          canAfford(
+                                            viewer,
+                                            game.decks[PileKey.legendary]!
+                                                .faceUp.first!,
+                                          ),
+                                      onTap: () {
+                                        final card = game
+                                            .decks[PileKey.legendary]!
+                                            .faceUp
+                                            .first;
+                                        if (card != null) {
+                                          _openCardSheet(
+                                            card,
+                                            fromReserved: false,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: SpecialCardTile(
+                                      card:
+                                          game.decks[PileKey.rare]!.faceUp.first,
+                                      deckRemaining:
+                                          c.deckRemaining(PileKey.rare),
+                                      isLegendary: false,
+                                      affordable: viewer != null &&
+                                          game.decks[PileKey.rare]!.faceUp
+                                                  .first !=
+                                              null &&
+                                          canAfford(
+                                            viewer,
+                                            game.decks[PileKey.rare]!.faceUp
+                                                .first!,
+                                          ),
+                                      onTap: () {
+                                        final card = game
+                                            .decks[PileKey.rare]!.faceUp.first;
+                                        if (card != null) {
+                                          _openCardSheet(
+                                            card,
+                                            fromReserved: false,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // 3. Core 3x4 normal Pokémon cards grid (Tier 3 -> Tier 2 -> Tier 1).
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Column(
+                            children: [
+                              for (final stage in const [3, 2, 1]) ...[
+                                Expanded(
+                                  child: _NormalTierRow(
+                                    stage: stage,
+                                    deck: game.decks[PileKey.fromStage(stage)]!,
+                                    deckRemaining:
+                                        c.deckRemaining(PileKey.fromStage(stage)),
+                                    viewer: viewer,
+                                    evoTargets: evoTargets,
+                                    canReserveDeck: canReserve,
+                                    onTapDeck: () => _confirmBlindReserve(stage),
+                                    onTapCard: (card) => _openCardSheet(
+                                      card,
+                                      fromReserved: false,
+                                    ),
+                                  ),
+                                ),
+                                if (stage != 1) const SizedBox(height: 5),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+
+                      // 4. Bottom thumb dock (tokens / discard / evolve + my status).
+                      BottomTrainerDock(
+                        controller: c,
+                        localVideoPreview: widget.localVideoPreview,
+                        onOpenReserved: () {
+                          if (viewer == null) return;
+                          showReservedSheet(
+                            context: context,
+                            player: viewer,
+                            canActNow: c.isMyTurn &&
+                                !game.awaitingDiscard &&
+                                !game.awaitingEvolve,
+                            onTapCard: (card) =>
+                                _openCardSheet(card, fromReserved: true),
+                          );
+                        },
+                        onOpenTeam: () {
+                          if (viewer == null) return;
+                          showPlayerInspectorSheet(
+                            context: context,
+                            player: viewer,
+                            isSelf: true,
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+
+                  // Inline dismissible error banner if a move fails validation.
+                  if (c.errorMessage != null)
+                    Positioned(
+                      top: 84,
+                      left: 16,
+                      right: 16,
+                      child: Material(
+                        color: Colors.redAccent.shade700,
+                        borderRadius: BorderRadius.circular(12),
+                        elevation: 6,
+                        child: InkWell(
+                          onTap: c.clearError,
+                          borderRadius: BorderRadius.circular(12),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.error_outline,
+                                    size: 18, color: Colors.white),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    c.errorMessage!,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                const Icon(Icons.close,
+                                    size: 16, color: Colors.white70),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // Victory & tiebreak summary modal overlay.
+                  if (game.isGameOver)
+                    _VictoryOverlay(
+                      game: game,
+                      viewerIndex: c.viewerIndex,
+                      onRematch: widget.onRematch,
+                      onExit: widget.onExit,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TurnTickerStrip extends StatelessWidget {
+  final GameSessionController controller;
+
+  const _TurnTickerStrip({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final game = controller.game;
+    final current = game.currentPlayer;
+    final isFinalRound = game.endTriggeredByPlayerIndex != null;
+    final turnLabel = controller.isMyTurn
+        ? (game.awaitingDiscard
+            ? '请弃球至 10 颗'
+            : game.awaitingEvolve
+                ? '可免费进化！'
+                : '轮到你了')
+        : '${current.name} 思考中…';
+
+    return Container(
+      height: 24,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: isFinalRound
+            ? Colors.deepOrange.withValues(alpha: 0.25)
+            : controller.isMyTurn
+                ? AppPalette.gold.withValues(alpha: 0.18)
+                : AppPalette.surface.withValues(alpha: 0.75),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isFinalRound
+              ? Colors.deepOrangeAccent
+              : controller.isMyTurn
+                  ? AppPalette.gold.withValues(alpha: 0.6)
+                  : AppPalette.borderSubtle,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: controller.isMyTurn
+                  ? AppPalette.emerald
+                  : AppPalette.gold,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '第${game.turnNumber}回合 · $turnLabel',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: controller.isMyTurn ? AppPalette.gold : Colors.white,
+            ),
+          ),
+          if (isFinalRound) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: Colors.deepOrangeAccent,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Text(
+                '最终轮',
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              controller.statusBanner ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: const TextStyle(
+                fontSize: 10,
+                color: AppPalette.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NormalTierRow extends StatelessWidget {
+  final int stage;
+  final DeckState deck;
+  final int deckRemaining;
+  final PlayerState? viewer;
+  final Set<String> evoTargets;
+  final bool canReserveDeck;
+  final VoidCallback onTapDeck;
+  final void Function(CardDef card) onTapCard;
+
+  const _NormalTierRow({
+    required this.stage,
+    required this.deck,
+    required this.deckRemaining,
+    required this.viewer,
+    required this.evoTargets,
+    required this.canReserveDeck,
+    required this.onTapDeck,
+    required this.onTapCard,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        DeckStubTile(
+          key: Key('deck_tier_$stage'),
+          stage: stage,
+          remaining: deckRemaining,
+          canReserve: canReserveDeck,
+          onTap: onTapDeck,
+        ),
+        const SizedBox(width: 5),
+        for (var i = 0; i < deck.faceUp.length; i++) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Expanded(
+            child: deck.faceUp[i] == null
+                ? Container(
+                    decoration: BoxDecoration(
+                      color: AppPalette.surface.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white10),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      '已空',
+                      style: TextStyle(fontSize: 10, color: Colors.white24),
+                    ),
+                  )
+                : BoardCardTile(
+                    key: Key('card_${deck.faceUp[i]!.id}'),
+                    card: deck.faceUp[i]!,
+                    affordable:
+                        viewer != null && canAfford(viewer!, deck.faceUp[i]!),
+                    isEvolutionTarget: evoTargets.contains(deck.faceUp[i]!.id),
+                    onTap: () => onTapCard(deck.faceUp[i]!),
+                  ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _VictoryOverlay extends StatelessWidget {
+  final GameState game;
+  final int? viewerIndex;
+  final VoidCallback? onRematch;
+  final VoidCallback onExit;
+
+  const _VictoryOverlay({
+    required this.game,
+    required this.viewerIndex,
+    required this.onRematch,
+    required this.onExit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final winners = gameWinners(game);
+    final winnerIds = winners.map((w) => w.id).toSet();
+    final sorted = List<PlayerState>.of(game.players)
+      ..sort((a, b) {
+        final c1 = b.points.compareTo(a.points);
+        if (c1 != 0) return c1;
+        final c2 = b.evolved.length.compareTo(a.evolved.length);
+        if (c2 != 0) return c2;
+        return b.totalOwnedCount.compareTo(a.totalOwnedCount);
+      });
+    final viewerWon = viewerIndex != null &&
+        winnerIds.contains(game.players[viewerIndex!].id);
+
+    return Container(
+      color: Colors.black.withValues(alpha: 0.72),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(24),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 360),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: AppPalette.surface,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: AppPalette.gold, width: 2),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Icon(
+              viewerWon ? Icons.emoji_events_rounded : Icons.flag_rounded,
+              size: 46,
+              color: AppPalette.gold,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              winners.length > 1
+                  ? '平局共享冠军！'
+                  : viewerWon
+                      ? '恭喜夺冠！'
+                      : '${winners.first.name} 获胜',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w900,
+                color: AppPalette.gold,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '共 ${game.turnNumber} 回合 · 平局按进化数 → 宝可梦总数判定',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppPalette.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 14),
+            for (var i = 0; i < sorted.length; i++)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: winnerIds.contains(sorted[i].id)
+                      ? AppPalette.gold.withValues(alpha: 0.16)
+                      : AppPalette.bgMid,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: winnerIds.contains(sorted[i].id)
+                        ? AppPalette.gold
+                        : AppPalette.borderSubtle,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      '#${i + 1}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        color: AppPalette.gold,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        sorted[i].name,
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    Text(
+                      '${sorted[i].points}分 · 进化${sorted[i].evolved.length} · 持有${sorted[i].totalOwnedCount}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppPalette.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: onExit,
+                    child: const Text('返回首页'),
+                  ),
+                ),
+                if (onRematch != null) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: onRematch,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppPalette.gold,
+                        foregroundColor: const Color(0xFF0F172A),
+                      ),
+                      child: const Text(
+                        '再来一局',
+                        style: TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
