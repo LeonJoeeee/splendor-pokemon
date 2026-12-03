@@ -37,10 +37,28 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+  flutter-app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Analyze and test Flutter app
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
   merged-result:
     name: merged-result / ${{ github.event.pull_request.base.sha }} / ${{ github.event.pull_request.head.sha }}
     if: github.event_name == 'pull_request'
-    needs: test
+    needs: [test, flutter-app]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
