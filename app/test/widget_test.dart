@@ -6,6 +6,7 @@ import 'package:splendor_pokemon/ai/policy.dart';
 import 'package:splendor_pokemon/data/cards.dart';
 import 'package:splendor_pokemon/engine/engine.dart';
 import 'package:splendor_pokemon/main.dart';
+import 'package:splendor_pokemon/net/room_host.dart';
 import 'package:splendor_pokemon/state/game_serialization.dart';
 import 'package:splendor_pokemon/state/solo_controller.dart';
 import 'package:splendor_pokemon/state/storage.dart';
@@ -41,6 +42,21 @@ class _MemorySoloSaveRepository extends SoloSaveRepository {
   Future<void> clear() async {
     _data = null;
   }
+}
+
+class _MemoryHostCheckpointStore extends HostCheckpointStore {
+  Map<String, dynamic>? _data;
+
+  _MemoryHostCheckpointStore() : super(AtomicFileStore());
+
+  @override
+  Future<void> save(Map<String, dynamic> data) async => _data = data;
+
+  @override
+  Future<Map<String, dynamic>?> load() async => _data;
+
+  @override
+  Future<void> clear() async => _data = null;
 }
 
 Future<void> _setSurfaceSize(WidgetTester tester, Size size) async {
@@ -266,6 +282,7 @@ void main() {
         SplendorPokemonApp(
           saveRepo: repo,
           settingsStore: _MemorySettingsStore(),
+          hostCheckpointStore: _MemoryHostCheckpointStore(),
         ),
       );
       await tester.pumpAndSettle();

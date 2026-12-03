@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../../engine/types.dart';
+import '../../net/room_host.dart';
 import '../../state/game_serialization.dart';
 import '../../state/solo_controller.dart';
 import '../../state/storage.dart';
@@ -11,20 +12,24 @@ import '../theme.dart';
 import '../widgets/player_drawers.dart';
 import '../widgets/pokeball_widget.dart';
 import 'game_screen.dart';
+import 'room_screens.dart';
 import 'solo_setup_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final SoloSaveRepository saveRepo;
   final AppSettingsStore settingsStore;
-  final VoidCallback? onOpenHostRoom;
-  final VoidCallback? onOpenJoinRoom;
+  final HostCheckpointStore? hostCheckpointStore;
+  final Future<void> Function(AppSettings settings)? onHostRemoteRoom;
+  final Future<void> Function(AppSettings settings, String invite)?
+      onJoinRemoteRoom;
 
   const HomeScreen({
     super.key,
     required this.saveRepo,
     required this.settingsStore,
-    this.onOpenHostRoom,
-    this.onOpenJoinRoom,
+    this.hostCheckpointStore,
+    this.onHostRemoteRoom,
+    this.onJoinRemoteRoom,
   });
 
   @override
@@ -33,8 +38,12 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   SoloSaveData? _savedSolo;
+  Map<String, dynamic>? _hostCheckpoint;
   AppSettings _settings = const AppSettings();
   bool _loading = true;
+
+  HostCheckpointStore get _checkpointStore =>
+      widget.hostCheckpointStore ?? HostCheckpointStore(AtomicFileStore());
 
   @override
   void initState() {
@@ -45,12 +54,107 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _reload() async {
     final saved = await widget.saveRepo.load();
     final settings = await widget.settingsStore.load();
+    final cp = widget.hostCheckpointStore != null
+        ? await widget.hostCheckpointStore!.load()
+        : null;
     if (!mounted) return;
     setState(() {
       _savedSolo = (saved != null && !saved.game.isGameOver) ? saved : null;
+      _hostCheckpoint =
+          (cp != null && (cp['started'] == true)) ? cp : null;
       _settings = settings;
       _loading = false;
     });
+  }
+
+  Future<void> _openHostRoomFlow({RoomHost? restored}) async {
+    if (restored != null) {
+      await launchLanHostRoom(
+        context: context,
+        hostName: _settings.playerName,
+        hostClientId: _settings.deviceClientId,
+        hapticsEnabled: _settings.hapticsEnabled,
+        checkpointStore: _checkpointStore,
+        restoredHost: restored,
+      );
+      await _reload();
+      return;
+    }
+
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                '选择手机开房方式',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 12),
+              if (widget.onHostRemoteRoom != null)
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  tileColor: AppPalette.surface,
+                  leading: const Icon(Icons.cell_tower_rounded,
+                      color: AppPalette.cyanEvo),
+                  title: const Text('国内 4G/5G 远程开房（含语音/摄像头）'),
+                  subtitle: const Text('4 人异地手机流量直连，本机担任房主裁判'),
+                  onTap: () => Navigator.of(ctx).pop('remote'),
+                ),
+              if (widget.onHostRemoteRoom != null) const SizedBox(height: 10),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                tileColor: AppPalette.surface,
+                leading: const Icon(Icons.wifi_tethering_rounded,
+                    color: AppPalette.emerald),
+                title: const Text('同 Wi-Fi / 手机热点本地开房'),
+                subtitle: const Text('免账号免外网，附近手机自动发现一键加入'),
+                onTap: () => Navigator.of(ctx).pop('lan'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted || choice == null) return;
+    if (choice == 'remote' && widget.onHostRemoteRoom != null) {
+      await widget.onHostRemoteRoom!(_settings);
+    } else if (choice == 'lan') {
+      await launchLanHostRoom(
+        context: context,
+        hostName: _settings.playerName,
+        hostClientId: _settings.deviceClientId,
+        hapticsEnabled: _settings.hapticsEnabled,
+        checkpointStore: _checkpointStore,
+      );
+    }
+    await _reload();
+  }
+
+  Future<void> _openJoinRoomFlow() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => JoinLanRoomScreen(
+          playerName: _settings.playerName,
+          clientId: _settings.deviceClientId,
+          hapticsEnabled: _settings.hapticsEnabled,
+          onJoinRemoteCode: widget.onJoinRemoteRoom != null
+              ? (code) => widget.onJoinRemoteRoom!(_settings, code)
+              : null,
+        ),
+      ),
+    );
+    await _reload();
   }
 
   Future<void> _launchSoloGame(SoloSaveData data) async {
@@ -234,6 +338,28 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 24),
 
+                    // Recover interrupted host room checkpoint if present.
+                    if (_hostCheckpoint != null) ...[
+                      _ActionCard(
+                        key: const Key('resume_host_room_btn'),
+                        icon: Icons.restore_rounded,
+                        accent: AppPalette.cyanEvo,
+                        title: '恢复主持中的房间',
+                        subtitle:
+                            '房间号 ${_hostCheckpoint!['roomCode']} · 好友可原座重连继续',
+                        onTap: () {
+                          final restored = RoomHost.tryRestoreFromCheckpoint(
+                            _hostCheckpoint!,
+                            checkpointStore: _checkpointStore,
+                          );
+                          if (restored != null) {
+                            _openHostRoomFlow(restored: restored);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
                     // Resume saved solo game card.
                     if (_savedSolo != null) ...[
                       _ActionCard(
@@ -268,15 +394,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             icon: Icons.cell_tower_rounded,
                             accent: AppPalette.cyanEvo,
                             title: '创建房间',
-                            subtitle: '手机当房主 · 4人开麦',
-                            onTap: widget.onOpenHostRoom ??
-                                () {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('多人手机开房模块即将接入'),
-                                    ),
-                                  );
-                                },
+                            subtitle: '手机当房主 · 4人开房',
+                            onTap: () => _openHostRoomFlow(),
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -287,14 +406,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             accent: AppPalette.legendaryAccent,
                             title: '加入房间',
                             subtitle: '输房间号 / 局域网发现',
-                            onTap: widget.onOpenJoinRoom ??
-                                () {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('多人手机开房模块即将接入'),
-                                    ),
-                                  );
-                                },
+                            onTap: _openJoinRoomFlow,
                           ),
                         ),
                       ],

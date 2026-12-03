@@ -2,6 +2,7 @@
 // plus lightweight SharedPreferences store for user preferences.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -114,12 +115,14 @@ class AppSettings {
   final bool hapticsEnabled;
   final AiDifficulty defaultDifficulty;
   final String agoraAppId;
+  final String deviceClientId;
 
   const AppSettings({
     this.playerName = '小智',
     this.hapticsEnabled = true,
     this.defaultDifficulty = AiDifficulty.trainer,
     this.agoraAppId = '',
+    this.deviceClientId = '',
   });
 
   AppSettings copyWith({
@@ -127,12 +130,14 @@ class AppSettings {
     bool? hapticsEnabled,
     AiDifficulty? defaultDifficulty,
     String? agoraAppId,
+    String? deviceClientId,
   }) =>
       AppSettings(
         playerName: playerName ?? this.playerName,
         hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
         defaultDifficulty: defaultDifficulty ?? this.defaultDifficulty,
         agoraAppId: agoraAppId ?? this.agoraAppId,
+        deviceClientId: deviceClientId ?? this.deviceClientId,
       );
 }
 
@@ -141,22 +146,37 @@ class AppSettingsStore {
   static const _kHaptics = 'pref_haptics';
   static const _kDiff = 'pref_ai_difficulty';
   static const _kAgoraAppId = 'pref_agora_app_id';
+  static const _kClientId = 'pref_device_client_id';
 
   static const String _buildAgoraAppId =
       String.fromEnvironment('AGORA_APP_ID', defaultValue: '');
+
+  static String _generateDeviceClientId() {
+    final r = Random.secure();
+    return 'dev_${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}_${r.nextInt(0xFFFFFF).toRadixString(36)}';
+  }
 
   Future<AppSettings> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedAppId = prefs.getString(_kAgoraAppId) ?? '';
+      var cid = prefs.getString(_kClientId) ?? '';
+      if (cid.isEmpty) {
+        cid = _generateDeviceClientId();
+        await prefs.setString(_kClientId, cid);
+      }
       return AppSettings(
         playerName: prefs.getString(_kName) ?? '小智',
         hapticsEnabled: prefs.getBool(_kHaptics) ?? true,
         defaultDifficulty: AiDifficulty.fromName(prefs.getString(_kDiff)),
         agoraAppId: savedAppId.isNotEmpty ? savedAppId : _buildAgoraAppId,
+        deviceClientId: cid,
       );
     } catch (_) {
-      return AppSettings(agoraAppId: _buildAgoraAppId);
+      return AppSettings(
+        agoraAppId: _buildAgoraAppId,
+        deviceClientId: _generateDeviceClientId(),
+      );
     }
   }
 
@@ -167,6 +187,9 @@ class AppSettingsStore {
       await prefs.setBool(_kHaptics, s.hapticsEnabled);
       await prefs.setString(_kDiff, s.defaultDifficulty.name);
       await prefs.setString(_kAgoraAppId, s.agoraAppId);
+      if (s.deviceClientId.isNotEmpty) {
+        await prefs.setString(_kClientId, s.deviceClientId);
+      }
     } catch (_) {
       // Ignore in headless test environments without platform plugin.
     }

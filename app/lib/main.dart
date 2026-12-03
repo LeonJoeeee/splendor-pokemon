@@ -1,6 +1,7 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'net/room_host.dart';
 import 'state/storage.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/theme.dart';
@@ -16,17 +17,21 @@ Future<void> main() async {
 class SplendorPokemonApp extends StatelessWidget {
   final SoloSaveRepository? saveRepo;
   final AppSettingsStore? settingsStore;
+  final HostCheckpointStore? hostCheckpointStore;
 
   const SplendorPokemonApp({
     super.key,
     this.saveRepo,
     this.settingsStore,
+    this.hostCheckpointStore,
   });
 
   @override
   Widget build(BuildContext context) {
-    final repo = saveRepo ?? SoloSaveRepository(AtomicFileStore());
+    final store = AtomicFileStore();
+    final repo = saveRepo ?? SoloSaveRepository(store);
     final prefs = settingsStore ?? AppSettingsStore();
+    final hostCp = hostCheckpointStore ?? HostCheckpointStore(store);
 
     return MaterialApp(
       title: '璀璨宝石：宝可梦',
@@ -35,6 +40,7 @@ class SplendorPokemonApp extends StatelessWidget {
       home: HomeScreen(
         saveRepo: repo,
         settingsStore: prefs,
+        hostCheckpointStore: hostCp,
       ),
     );
   }

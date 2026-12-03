@@ -26,6 +26,9 @@ class SeatMediaStatus {
 abstract class GameSessionController extends ChangeNotifier {
   GameState get game;
 
+  /// False briefly while an online session returns to the room lobby for rematch.
+  bool get hasActiveGame => true;
+
   /// Index of the local human player in [game.players], or null for spectator.
   int? get viewerIndex;
 

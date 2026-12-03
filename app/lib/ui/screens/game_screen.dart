@@ -239,6 +239,12 @@ class _GameScreenState extends State<GameScreen> {
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) {
+        if (!c.hasActiveGame) {
+          return const Scaffold(
+            backgroundColor: AppPalette.bgDeep,
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
         final game = c.game;
         final viewer =
             c.viewerIndex != null ? game.players[c.viewerIndex!] : null;
