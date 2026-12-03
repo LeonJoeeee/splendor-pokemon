@@ -2,7 +2,7 @@
 import 'dart:isolate';
 
 import '../engine/engine.dart';
-import 'heuristic.dart';
+import 'master_ai.dart';
 import 'policy.dart';
 
 /// Derives a public-only deterministic seed so hidden state (rngSeed/drawPile)
@@ -21,32 +21,50 @@ int _publicDecisionSeed(GameState state, int extraSalt) {
 GameAction? _chooseFromFairState(
   GameState fairState,
   int pubSeed,
-  AiDifficulty difficulty,
-) {
+  AiDifficulty difficulty, {
+  int? timeBudgetMs,
+}) {
   final moves = legalMoves(fairState);
   if (moves.isEmpty) return null;
 
-  final rng = Mulberry32(pubSeed);
   switch (difficulty) {
     case AiDifficulty.casual:
+      final rng = Mulberry32(pubSeed);
       if (!fairState.awaitingDiscard &&
           !fairState.awaitingEvolve &&
-          rng.next() < 0.25) {
+          rng.next() < 0.22) {
         return randomPolicy(moves, fairState, rng);
       }
       return greedyPolicy(moves, fairState, rng);
     case AiDifficulty.trainer:
+      return timeBudgetMs == null
+          ? chooseTrainerMove(moves, fairState, pubSeed)
+          : chooseTrainerMove(
+              moves,
+              fairState,
+              pubSeed,
+              timeBudgetMs: timeBudgetMs,
+            );
     case AiDifficulty.master:
-      // Slice 5 upgrades trainer & master with deep search + blocking.
-      return createHeuristicPolicy()(moves, fairState, rng);
+      return timeBudgetMs == null
+          ? chooseMasterMove(moves, fairState, pubSeed)
+          : chooseMasterMove(
+              moves,
+              fairState,
+              pubSeed,
+              timeBudgetMs: timeBudgetMs,
+            );
   }
 }
 
 /// Synchronous fair AI choice strictly from the acting player's visible state.
+/// Set [timeBudgetMs] to `0` in deterministic tests to run exact rollout counts
+/// without wall-clock jitter.
 GameAction? chooseAiMoveSync(
   GameState authoritativeState, {
   AiDifficulty difficulty = AiDifficulty.trainer,
   int seedSalt = 0,
+  int? timeBudgetMs,
 }) {
   if (authoritativeState.isGameOver) return null;
   final viewer = authoritativeState.currentPlayerIndex;
@@ -56,7 +74,12 @@ GameAction? chooseAiMoveSync(
     viewer,
     determinizeSeed: pubSeed ^ 0x5A5A5A5A,
   );
-  return _chooseFromFairState(fairState, pubSeed, difficulty);
+  return _chooseFromFairState(
+    fairState,
+    pubSeed,
+    difficulty,
+    timeBudgetMs: timeBudgetMs,
+  );
 }
 
 /// Off-UI-thread AI computation using a background Dart Isolate.
@@ -64,6 +87,7 @@ Future<GameAction?> chooseAiMoveAsync(
   GameState authoritativeState, {
   AiDifficulty difficulty = AiDifficulty.trainer,
   int seedSalt = 0,
+  int? timeBudgetMs,
 }) {
   if (authoritativeState.isGameOver) return Future.value(null);
   final viewer = authoritativeState.currentPlayerIndex;
@@ -74,5 +98,12 @@ Future<GameAction?> chooseAiMoveAsync(
     viewer,
     determinizeSeed: pubSeed ^ 0x5A5A5A5A,
   );
-  return Isolate.run(() => _chooseFromFairState(fairState, pubSeed, difficulty));
+  return Isolate.run(
+    () => _chooseFromFairState(
+      fairState,
+      pubSeed,
+      difficulty,
+      timeBudgetMs: timeBudgetMs,
+    ),
+  );
 }

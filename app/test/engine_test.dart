@@ -179,8 +179,8 @@ void main() {
       final mutated = g.copyWith(decks: permutedDecks, rngSeed: 123456789);
 
       for (final diff in AiDifficulty.values) {
-        final a1 = chooseAiMoveSync(g, difficulty: diff);
-        final a2 = chooseAiMoveSync(mutated, difficulty: diff);
+        final a1 = chooseAiMoveSync(g, difficulty: diff, timeBudgetMs: 0);
+        final a2 = chooseAiMoveSync(mutated, difficulty: diff, timeBudgetMs: 0);
         expect(
           a1,
           equals(a2),
@@ -189,11 +189,21 @@ void main() {
       }
 
       // Async Isolate path also matches identically (including with swapped opponent blind reserves).
-      final asyncA1 = await chooseAiMoveAsync(g, difficulty: AiDifficulty.trainer);
-      final asyncA2 =
-          await chooseAiMoveAsync(mutated, difficulty: AiDifficulty.trainer);
+      final asyncA1 = await chooseAiMoveAsync(
+        g,
+        difficulty: AiDifficulty.trainer,
+        timeBudgetMs: 0,
+      );
+      final asyncA2 = await chooseAiMoveAsync(
+        mutated,
+        difficulty: AiDifficulty.trainer,
+        timeBudgetMs: 0,
+      );
       expect(asyncA1, equals(asyncA2));
-      expect(asyncA1, equals(chooseAiMoveSync(g, difficulty: AiDifficulty.trainer)));
+      expect(
+        asyncA1,
+        equals(chooseAiMoveSync(g, difficulty: AiDifficulty.trainer, timeBudgetMs: 0)),
+      );
     });
 
     test('redactForPlayer and Isolate AI are invariant when swapping opponent blind reserves', () async {
@@ -225,13 +235,25 @@ void main() {
       expect(r1.players[0].reserved.map((c) => c.id),
           equals(r2.players[0].reserved.map((c) => c.id)));
 
-      final m1 = await chooseAiMoveAsync(g, difficulty: AiDifficulty.trainer);
-      final m2 = await chooseAiMoveAsync(swapped, difficulty: AiDifficulty.trainer);
+      final m1 = await chooseAiMoveAsync(
+        g,
+        difficulty: AiDifficulty.trainer,
+        timeBudgetMs: 0,
+      );
+      final m2 = await chooseAiMoveAsync(
+        swapped,
+        difficulty: AiDifficulty.trainer,
+        timeBudgetMs: 0,
+      );
       expect(m1, equals(m2));
-      expect(m1, equals(chooseAiMoveSync(g, difficulty: AiDifficulty.trainer)));
+      expect(
+        m1,
+        equals(chooseAiMoveSync(g, difficulty: AiDifficulty.trainer, timeBudgetMs: 0)),
+      );
     });
 
-    test('100 fair-AI self-play games hold token & card conservation with 0 stalemates', () {
+    test('100 fair heuristic self-play games hold token & card conservation with 0 stalemates', () {
+      final policy = createHeuristicPolicy();
       var stalemates = 0;
       var evolutions = 0;
       for (var i = 0; i < 100; i++) {
@@ -241,7 +263,16 @@ void main() {
 
         var guard = 0;
         while (!g.isGameOver && guard++ < 600) {
-          final action = chooseAiMoveSync(g, difficulty: AiDifficulty.trainer);
+          final pubSeed = (g.turnNumber * 0x9E3779B1 ^ i) & 0xFFFFFFFF;
+          final fair = redactForPlayer(
+            g,
+            g.currentPlayerIndex,
+            determinizeSeed: pubSeed ^ 0x5A5A5A5A,
+          );
+          final moves = legalMoves(fair);
+          final action = moves.isEmpty
+              ? null
+              : policy(moves, fair, Mulberry32(pubSeed));
           if (action == null) {
             g = passTurn(g);
           } else {

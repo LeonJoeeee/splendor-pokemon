@@ -1,12 +1,36 @@
 # 璀璨宝石：宝可梦 (Splendor: Pokémon)
 
-官方授权桌游 **《璀璨宝石:宝可梦版》(Splendor: Pokémon)** 的**非官方同人数字实现** + 启发式 AI,纯前端(Vite + React + TypeScript),打开即玩,AI 跑在浏览器里。
+官方授权桌游 **《璀璨宝石:宝可梦版》(Splendor: Pokémon)** 的**非官方同人数字实现**，包含全新竖屏重构的 **Flutter 安卓 App（`app/`）** 与原版 Web 引擎参考实现（`src/`）。
 
-> 📐 **权威规则见 [`docs/RULES.md`](docs/RULES.md)**(经多源核验的真实规则)。
+> 📐 **权威规则见 [`docs/RULES.md`](docs/RULES.md)**（经多源核验的真实规则）。
 > 联机设计见 [`docs/MULTIPLAYER.md`](docs/MULTIPLAYER.md)。
 
+## 📱 安卓 App（`app/`）
+
+面向安卓手机从零重新设计的竖屏客户端，**无需部署任何 PC 或云端游戏服务器**：
+
+- **竖屏单手友好交互**：精简卡牌展示、底部拇指取球栏、点选卡牌弹出详情与精确支付/进化操作面板、完整离线 55 种宝可梦精灵图（构建时拉取，不提交至公开仓库）。
+- **单机离线 + 崩溃安全存档**：支持 2–4 人离线对战与原子落盘自动续局。
+- **手机即权威房主（零自建服务器）**：
+  - **局域网 / 热点开房**：房主手机内置 WebSocket 权威裁判 + UDP 局域网自动发现，免配置直连。
+  - **国内 4G/5G 远程开房 + 实时语音 & 可选摄像头**：基于声网（Agora）免费测试模式（仅需 1 个公开/个人测试 AppID，无需搭建 Token 服务器），支持一键生成微信口令码（`SPKM:...`）让好友粘贴即入房，并内置 Android 前台保活服务与防掉线断线重连/AI 托管接管。
+- **三档公平信息集 AI（后台 Isolate 运行，零偷看牌库）**：
+  - `休闲`（直觉上手）/ `进阶`（轻量公平蒙特卡洛）/ `大师`（公平信息集蒙特卡洛 ISMC + Common Random Numbers 降方差），严格在脱敏公开状态下搜索，不阻塞 UI 动画。
+
+### 安卓构建与测试
+
+```bash
+cd app
+dart run tool/fetch_sprites.dart   # 拉取 55 张宝可梦离线精灵图到 gitignored 的 assets/sprites/
+flutter analyze && flutter test    # 静态检查 + 5,479 步 TS/Dart 黄金对齐 + UI/联机/AI 测试
+flutter build apk --release        # 构建可直接安装的安卓 Release APK
+# 也可按需构建精简 arm64 包：flutter build apk --release --split-per-abi
+```
+
+> **远程 4G/5G 开房提示**：房主仅需在 [声网控制台](https://console.agora.io/) 创建免费“测试模式（仅 AppID）”项目并粘贴 AppID 至 App「远程开房」设置，创建房间后点击「复制微信邀请码」发给好友即可（其余 3 位好友无需注册或单独填 AppID）。请勿将真实 AppID 提交到公开仓库。
+
 ## ⚠️ 免责声明
-本项目是**非官方、非商用同人作品**,与任天堂 / 宝可梦公司 / Space Cowboys / Asmodee **无任何隶属或授权关系**。"宝可梦 / Pokémon""璀璨宝石 / Splendor" 为各自权利人的商标。仓库**不打包任何官方卡图、规则书或成套官方数据**;宝可梦插画在运行时从社区资源 [PokéAPI](https://pokeapi.co) 拉取,版权归原权利人。MIT 许可仅覆盖本仓库的原创代码,见 [`LICENSE`](LICENSE)。
+本项目是**非官方、非商用同人作品**,与任天堂 / 宝可梦公司 / Space Cowboys / Asmodee **无任何隶属或授权关系**。"宝可梦 / Pokémon""璀璨宝石 / Splendor" 为各自权利人的商标。仓库**不打包任何官方卡图、规则书或成套官方数据**;宝可梦插画在构建或运行时从社区资源 [PokéAPI](https://pokeapi.co) 拉取,版权归原权利人。MIT 许可仅覆盖本仓库的原创代码,见 [`LICENSE`](LICENSE)。
 
 ## 玩法概览(真实规则)
 - 代币 = **宝可梦球**:5 色(红/蓝/黑/粉/黄)各 7 + **大师球**(紫,百搭)5。
