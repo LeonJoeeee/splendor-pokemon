@@ -868,6 +868,13 @@ int run_mobile_search(const PZ02Model& model,
     }
   };
 
+  // Scale PUCT exploration & FPU reduction by 2 / N to match N-player win-share Q spread
+  // (exact 1:1 parity with train/cpp/mcts_lib.cpp: 1.0x for 2P, 0.667x for 3P, 0.50x for 4P).
+  const float np_scale = 2.0f / static_cast<float>(num_players);
+  const float eff_c_puct = kInternalCPuct * np_scale;
+  const float eff_int_fpu = kInternalFpuReduction * np_scale;
+  const float eff_root_fpu = kRootFpuReduction * np_scale;
+
   auto select_internal_child = [&](const WorldTree& wt, int32_t node_idx) -> int32_t {
     const TreeNode& n = wt.nodes[node_idx];
     int p_idx = n.player;
@@ -877,14 +884,14 @@ int run_mobile_search(const PZ02Model& model,
       const TreeEdge& e = wt.edges[n.first_child + i];
       if (e.visits > 0) visited_prior += e.prior;
     }
-    float fpu = n.node_v_abs[p_idx] - kInternalFpuReduction * std::sqrt(visited_prior);
+    float fpu = n.node_v_abs[p_idx] - eff_int_fpu * std::sqrt(visited_prior);
     float best_sc = -std::numeric_limits<float>::infinity();
     int32_t best_e = n.first_child;
     for (int i = 0; i < n.num_children; ++i) {
       int32_t eidx = n.first_child + i;
       const TreeEdge& e = wt.edges[eidx];
       float q = (e.visits > 0) ? (e.win_sum[p_idx] / static_cast<float>(e.visits)) : fpu;
-      float u = kInternalCPuct * e.prior * sqrt_tot / (1.0f + static_cast<float>(e.visits));
+      float u = eff_c_puct * e.prior * sqrt_tot / (1.0f + static_cast<float>(e.visits));
       float sc = q + u;
       if (sc > best_sc) {
         best_sc = sc;
@@ -925,13 +932,13 @@ int run_mobile_search(const PZ02Model& model,
         visited_prior += root_priors[a];
       }
     }
-    float fpu_root = root_v_abs[root_viewer] - kRootFpuReduction * std::sqrt(visited_prior);
+    float fpu_root = root_v_abs[root_viewer] - eff_root_fpu * std::sqrt(visited_prior);
     float best_sc = -std::numeric_limits<float>::infinity();
     int root_act = -1;
     for (int a = 0; a < kNumActions; ++a) {
       if (!root_mask[a]) continue;
       float q = (vis[a] > 0) ? q_val[a] : fpu_root;
-      float u = kInternalCPuct * root_priors[a] * sqrt_tot / (1.0f + static_cast<float>(vis[a]));
+      float u = eff_c_puct * root_priors[a] * sqrt_tot / (1.0f + static_cast<float>(vis[a]));
       float sc = q + u;
       if (sc > best_sc) {
         best_sc = sc;

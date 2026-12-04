@@ -370,7 +370,10 @@ struct MultiWorldSearch {
 
   float sigma_transform(float q01, int32_t max_visits) const {
     float avg_max_n = static_cast<float>(max_visits) / static_cast<float>(std::max(1, num_worlds));
-    return (kGumbelCVisit + avg_max_n) * kGumbelCScale * q01;
+    // Scale Q spread by N / 2 so 3P (1.5x) and 4P (2.0x) preserve 2P-equivalent Gumbel policy
+    // improvement signal against fixed-variance Gumbel noise (exact 1.0x identity for 2P).
+    float np_inv_scale = static_cast<float>(num_players) * 0.5f;
+    return (kGumbelCVisit + avg_max_n) * kGumbelCScale * np_inv_scale * q01;
   }
 
   void setup_phase() {
@@ -520,12 +523,15 @@ struct MultiWorldSearch {
             visited_prior += root_priors[a];
           }
         }
-        float fpu_root = root_v_abs[root_viewer] - 0.10f * std::sqrt(visited_prior);
+        // Scale PUCT exploration & FPU reduction by 2 / N to match N-player win-share Q spread
+        // (1.0x for 2P, 0.667x for 3P, 0.50x for 4P).
+        float np_scale = 2.0f / static_cast<float>(num_players);
+        float fpu_root = root_v_abs[root_viewer] - (0.10f * np_scale) * std::sqrt(visited_prior);
         float best_sc = -std::numeric_limits<float>::infinity();
         for (int a = 0; a < kNumActions; ++a) {
           if (!root_mask[a]) continue;
           float q = (vis[a] > 0) ? q_val[a] : fpu_root;
-          float u = kInternalCPuct * root_priors[a] * sqrt_tot / (1.0f + static_cast<float>(vis[a]));
+          float u = (kInternalCPuct * np_scale) * root_priors[a] * sqrt_tot / (1.0f + static_cast<float>(vis[a]));
           float sc = q + u;
           if (sc > best_sc) {
             best_sc = sc;
@@ -627,7 +633,8 @@ struct MultiWorldSearch {
           const TreeEdge& e = wt.edges[n.first_child + i];
           if (e.visits > 0) visited_prior += e.prior;
         }
-        float fpu = n.node_v_abs[n.player] - 0.15f * std::sqrt(visited_prior);
+        float np_scale_i = 2.0f / static_cast<float>(num_players);
+        float fpu = n.node_v_abs[n.player] - (0.15f * np_scale_i) * std::sqrt(visited_prior);
         float sqrt_n = std::sqrt(static_cast<float>(std::max(1, n.total_visits)));
         int32_t best_e = n.first_child;
         float best_score = -std::numeric_limits<float>::infinity();
@@ -635,7 +642,7 @@ struct MultiWorldSearch {
           int32_t eidx = n.first_child + i;
           const TreeEdge& e = wt.edges[eidx];
           float q = (e.visits > 0) ? (e.win_sum[n.player] / static_cast<float>(e.visits)) : fpu;
-          float u = kInternalCPuct * e.prior * sqrt_n / (1.0f + static_cast<float>(e.visits));
+          float u = (kInternalCPuct * np_scale_i) * e.prior * sqrt_n / (1.0f + static_cast<float>(e.visits));
           float sc = q + u;
           if (sc > best_score) {
             best_score = sc;

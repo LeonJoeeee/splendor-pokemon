@@ -387,3 +387,82 @@ def test_seat_rotated_stats_and_4p_exact_symmetry() -> None:
         except ValueError:
             pass
     g_bad.close()
+
+
+def test_player_count_sigma_and_puct_scaling():
+    """Verifies closed-form N/2 Gumbel sigma scaling and 2/N PUCT exploration scaling."""
+    # Action 52 = TakeThree single red; Action 53 = TakeThree single blue (both legal on turn 1).
+    # Setting both root logits to +50 guarantees they are the sole 2 sequential-halving candidates
+    # regardless of Gumbel noise, each getting exactly 1 visit when num_worlds=1, total_sims=2.
+    act_red, act_blue = 52, 53
+    observed_log_ratios = {}
+
+    for num_players in (2, 3, 4):
+        game = SingleGame(seed=9191, num_players=num_players)
+        # In P1's child view, P0 sits at rel_seat = num_players - 1:
+        # red token feature index = 79 + (num_players - 1) * 24 + 10.
+        p0_red_idx = 79 + (num_players - 1) * 24 + 10
+
+        def sigma_eval(obs_g: np.ndarray, obs_c: np.ndarray, mask: np.ndarray):
+            b = obs_g.shape[0]
+            logits = np.full((b, 80), -20.0, dtype=np.float32)
+            logits[:, act_red] = 50.0
+            logits[:, act_blue] = 50.0
+            logits[mask == 0] = -1e9
+            win_p = np.zeros((b, 4), dtype=np.float32)
+            for i in range(b):
+                # Root (P0 turn 1) has equal tokens; child (P1) reveals whether P0 took red vs blue.
+                is_p0_red = obs_g[i, p0_red_idx] > 0.05
+                q_p0 = 0.60 if is_p0_red else 0.20
+                rem = (1.0 - q_p0) / float(num_players - 1)
+                for r in range(num_players):
+                    win_p[i, r] = q_p0 if r == (num_players - 1) else rem
+            return logits, win_p
+
+        _, pi_imp = search_single_position(
+            game, sigma_eval, num_worlds=1, max_considered=2, total_sims=2, add_gumbel=True
+        )
+        log_ratio = float(np.log(pi_imp[act_red] / pi_imp[act_blue]))
+        expected = (50.0 + 1.0) * 0.1 * (num_players * 0.5) * (0.60 - 0.20)
+        assert abs(log_ratio - expected) < 1e-3, (
+            f"{num_players}P sigma scaling mismatch: got {log_ratio:.5f}, expected {expected:.5f}"
+        )
+        observed_log_ratios[num_players] = log_ratio
+        game.close()
+
+    assert abs(observed_log_ratios[4] / observed_log_ratios[2] - 2.0) < 1e-3
+    assert abs(observed_log_ratios[3] / observed_log_ratios[2] - 1.5) < 1e-3
+
+    # Verify eval-mode PUCT (2/N scaling): with identical prior gap favoring blue (logit diff 0.6)
+    # and identical Q gap favoring red (+0.08), 4P (half c_puct) MUST allocate strictly more visit
+    # share to higher-Q red than 2P does.
+    red_share = {}
+    for num_players in (2, 4):
+        game = SingleGame(seed=9191, num_players=num_players)
+        p0_red_idx = 79 + (num_players - 1) * 24 + 10
+
+        def puct_eval(obs_g: np.ndarray, obs_c: np.ndarray, mask: np.ndarray):
+            b = obs_g.shape[0]
+            logits = np.full((b, 80), -30.0, dtype=np.float32)
+            logits[:, act_red] = 0.0
+            logits[:, act_blue] = 0.6  # higher prior on worse-Q blue
+            logits[mask == 0] = -1e9
+            win_p = np.zeros((b, 4), dtype=np.float32)
+            for i in range(b):
+                is_p0_red = obs_g[i, p0_red_idx] > 0.05
+                q_p0 = 0.34 if is_p0_red else 0.26  # exact +0.08 Q advantage for red
+                rem = (1.0 - q_p0) / float(num_players - 1)
+                for r in range(num_players):
+                    win_p[i, r] = q_p0 if r == (num_players - 1) else rem
+            return logits, win_p
+
+        _, pi_eval = search_single_position(
+            game, puct_eval, num_worlds=1, max_considered=4, total_sims=40, add_gumbel=False
+        )
+        red_share[num_players] = float(pi_eval[act_red])
+        game.close()
+
+    assert red_share[4] > red_share[2] + 0.05, (
+        f"Expected 4P (2/N scaled c_puct) to exploit +0.08 Q advantage more sharply than 2P: "
+        f"4P={red_share[4]:.3f}, 2P={red_share[2]:.3f}"
+    )
