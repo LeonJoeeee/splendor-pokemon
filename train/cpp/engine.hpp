@@ -485,10 +485,10 @@ inline std::vector<EngineAction> legal_moves(const GameState& st) {
 }
 
 inline void finish_game_in_place(GameState& st) {
-  int winners[kMaxPlayers];
-  game_winners(st, winners);
+  int winners[kMaxPlayers] = {0, 0, 0, 0};
+  int nw = game_winners(st, winners);
   st.is_game_over = true;
-  st.winner_idx = static_cast<int8_t>(winners[0]);
+  st.winner_idx = (nw > 0) ? static_cast<int8_t>(winners[0]) : 0;
 }
 
 inline void advance_turn_in_place(GameState& st) {
