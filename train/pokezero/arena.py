@@ -448,7 +448,12 @@ def main() -> None:
     p.add_argument("--dart-agent", choices=["master", "trainer", "legacy", "casual"], default="master")
     p.add_argument("--pairs", type=int, default=100)
     p.add_argument("--worlds", type=int, default=4)
-    p.add_argument("--max-considered", type=int, default=16)
+    p.add_argument(
+        "--max-considered",
+        type=int,
+        default=16,
+        help="Gumbel Sequential Halving top-m (used when add_gumbel=True; eval mode uses full Root-Pooled PUCT)",
+    )
     p.add_argument("--sims", type=int, default=256)
     p.add_argument("--device", type=str, default="cpu")
     p.add_argument("--no-bf16", action="store_true")

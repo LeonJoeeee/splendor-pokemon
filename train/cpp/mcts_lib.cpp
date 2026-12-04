@@ -156,7 +156,7 @@ struct MultiWorldSearch {
   // Map root action id -> edge index in world[w].nodes[0]
   std::vector<std::array<int32_t, kNumActions>> root_edge_map;
 
-  // Sequential halving state
+  // Sequential halving state (used when add_gumbel == true)
   std::vector<int> candidates;
   int total_phases = 0;
   int cur_phase = 0;
@@ -165,6 +165,9 @@ struct MultiWorldSearch {
   int cur_cand_pos = 0;
   int cur_cand_visit = 0;
   int cur_world = 0;
+
+  // Root-pooled multi-world PUCT state (used at eval time when add_gumbel == false)
+  int eval_sims_done = 0;
 
   // Pending leaf expansion state
   int pending_world = 0;
@@ -380,6 +383,34 @@ struct MultiWorldSearch {
       }
     }
 
+    // Eval-time deterministic Multi-World Root-Pooled PUCT finalization:
+    // choose most-visited root action across all worlds (tie-break by pooled Q, then prior).
+    if (!add_gumbel) {
+      int best_a = -1;
+      int32_t best_n = -1;
+      float best_q = -1e9f;
+      float best_p = -1e9f;
+      float inv_sum = (sum_n > 0) ? (1.0f / static_cast<float>(sum_n)) : 0.0f;
+      for (int a = 0; a < kNumActions; ++a) {
+        if (!root_mask[a]) {
+          improved_policy[a] = 0.0f;
+          continue;
+        }
+        improved_policy[a] = (sum_n > 0) ? (static_cast<float>(visits[a]) * inv_sum) : root_priors[a];
+        if (visits[a] > best_n ||
+            (visits[a] == best_n && q01[a] > best_q + 1e-6f) ||
+            (visits[a] == best_n && std::fabs(q01[a] - best_q) <= 1e-6f && root_priors[a] > best_p)) {
+          best_n = visits[a];
+          best_q = q01[a];
+          best_p = root_priors[a];
+          best_a = a;
+        }
+      }
+      chosen_action = best_a;
+      finished = true;
+      return;
+    }
+
     float root_v01 = 0.5f * (root_value + 1.0f);
     float v_mix = root_v01;
     if (sum_n > 0 && sum_pi_visited > 1e-8f) {
@@ -416,48 +447,97 @@ struct MultiWorldSearch {
 
   void advance_simulation_schedule() {
     while (!finished && !awaiting_leaf_eval) {
-      // Check if current halving phase is complete
-      if (cur_cand_pos >= static_cast<int>(candidates.size())) {
-        sims_done_in_world += phase_visits_per_cand * static_cast<int>(candidates.size());
+      int w = 0;
+      int root_act = -1;
 
-        // Rank current candidates by g + logits + sigma(q01) and halve!
-        int32_t max_n = 0;
-        int32_t vis[kNumActions] = {};
-        float q01[kNumActions] = {};
-        for (int a : candidates) {
-          compute_root_stats(a, vis[a], q01[a]);
-          if (vis[a] > max_n) max_n = vis[a];
-        }
-        std::sort(candidates.begin(), candidates.end(), [&](int a, int b) {
-          float sa = root_gumbel[a] + root_logits[a] + sigma_transform(q01[a], max_n);
-          float sb = root_gumbel[b] + root_logits[b] + sigma_transform(q01[b], max_n);
-          return sa > sb;
-        });
-
-        int next_k = static_cast<int>(candidates.size() + 1) / 2;
-        if (next_k >= static_cast<int>(candidates.size())) next_k = 1;
-        candidates.resize(next_k);
-        ++cur_phase;
-
-        if (candidates.size() <= 1 || cur_phase >= total_phases || sims_done_in_world >= sims_per_world) {
+      if (!add_gumbel) {
+        // Evaluation mode: Multi-World Root-Pooled PUCT (zero hard-pruning, zero Strategy Fusion at root)
+        if (eval_sims_done >= total_sims) {
           finalize_search();
           return;
         }
-        setup_phase();
-      }
+        int32_t tot_n = eval_sims_done;
+        float sqrt_tot = std::sqrt(static_cast<float>(std::max(1, tot_n)));
+        int32_t vis[kNumActions] = {};
+        float q_val[kNumActions] = {};
+        float visited_prior = 0.0f;
+        for (int a = 0; a < kNumActions; ++a) {
+          if (!root_mask[a]) continue;
+          int32_t na = 0;
+          float wa = 0.0f;
+          for (int wi = 0; wi < num_worlds; ++wi) {
+            int32_t eidx = root_edge_map[wi][a];
+            if (eidx >= 0) {
+              na += worlds[wi].edges[eidx].visits;
+              wa += worlds[wi].edges[eidx].value_sum;
+            }
+          }
+          vis[a] = na;
+          if (na > 0) {
+            q_val[a] = wa / static_cast<float>(na);  // in [-1, +1]
+            visited_prior += root_priors[a];
+          }
+        }
+        float fpu_root = root_value - 0.15f * std::sqrt(visited_prior);
+        float best_sc = -std::numeric_limits<float>::infinity();
+        for (int a = 0; a < kNumActions; ++a) {
+          if (!root_mask[a]) continue;
+          float q = (vis[a] > 0) ? q_val[a] : fpu_root;
+          float u = kInternalCPuct * root_priors[a] * sqrt_tot / (1.0f + static_cast<float>(vis[a]));
+          float sc = q + u;
+          if (sc > best_sc) {
+            best_sc = sc;
+            root_act = a;
+          }
+        }
+        // Per-action round-robin across worlds guarantees Common Random Numbers parity:
+        // every root candidate visits worlds 0, 1, ..., D-1 in lockstep without world aliasing!
+        w = vis[root_act] % num_worlds;
+        ++eval_sims_done;
+      } else {
+        // Training mode: Gumbel Sequential Halving
+        if (cur_cand_pos >= static_cast<int>(candidates.size())) {
+          sims_done_in_world += phase_visits_per_cand * static_cast<int>(candidates.size());
 
-      // Run one simulation for (cur_world, candidates[cur_cand_pos])
-      int w = cur_world;
-      int root_act = candidates[cur_cand_pos];
+          // Rank current candidates by g + logits + sigma(q01) and halve!
+          int32_t max_n = 0;
+          int32_t vis[kNumActions] = {};
+          float q01[kNumActions] = {};
+          for (int a : candidates) {
+            compute_root_stats(a, vis[a], q01[a]);
+            if (vis[a] > max_n) max_n = vis[a];
+          }
+          std::sort(candidates.begin(), candidates.end(), [&](int a, int b) {
+            float sa = root_gumbel[a] + root_logits[a] + sigma_transform(q01[a], max_n);
+            float sb = root_gumbel[b] + root_logits[b] + sigma_transform(q01[b], max_n);
+            return sa > sb;
+          });
 
-      // Advance indices for next simulation right away
-      ++cur_world;
-      if (cur_world >= num_worlds) {
-        cur_world = 0;
-        ++cur_cand_visit;
-        if (cur_cand_visit >= phase_visits_per_cand) {
-          cur_cand_visit = 0;
-          ++cur_cand_pos;
+          int next_k = static_cast<int>(candidates.size() + 1) / 2;
+          if (next_k >= static_cast<int>(candidates.size())) next_k = 1;
+          candidates.resize(next_k);
+          ++cur_phase;
+
+          if (candidates.size() <= 1 || cur_phase >= total_phases || sims_done_in_world >= sims_per_world) {
+            finalize_search();
+            return;
+          }
+          setup_phase();
+        }
+
+        // Run one simulation for (cur_world, candidates[cur_cand_pos])
+        w = cur_world;
+        root_act = candidates[cur_cand_pos];
+
+        // Advance indices for next simulation right away
+        ++cur_world;
+        if (cur_world >= num_worlds) {
+          cur_world = 0;
+          ++cur_cand_visit;
+          if (cur_cand_visit >= phase_visits_per_cand) {
+            cur_cand_visit = 0;
+            ++cur_cand_pos;
+          }
         }
       }
 
@@ -497,13 +577,19 @@ struct MultiWorldSearch {
           cur_node = -1;
           break;
         }
+        float visited_prior = 0.0f;
+        for (int i = 0; i < n.num_children; ++i) {
+          const TreeEdge& e = wt.edges[n.first_child + i];
+          if (e.visits > 0) visited_prior += e.prior;
+        }
+        float fpu = n.node_v - 0.20f * std::sqrt(visited_prior);
         float sqrt_n = std::sqrt(static_cast<float>(std::max(1, n.total_visits)));
         int32_t best_e = n.first_child;
         float best_score = -std::numeric_limits<float>::infinity();
         for (int i = 0; i < n.num_children; ++i) {
           int32_t eidx = n.first_child + i;
           const TreeEdge& e = wt.edges[eidx];
-          float q = (e.visits > 0) ? (e.value_sum / static_cast<float>(e.visits)) : n.node_v;
+          float q = (e.visits > 0) ? (e.value_sum / static_cast<float>(e.visits)) : fpu;
           float u = kInternalCPuct * e.prior * sqrt_n / (1.0f + static_cast<float>(e.visits));
           float sc = q + u;
           if (sc > best_score) {
@@ -599,6 +685,7 @@ struct MultiWorldSearch {
       }
       cur_phase = 0;
       sims_done_in_world = 0;
+      eval_sims_done = 0;
       setup_phase();
       advance_simulation_schedule();
     } else if (awaiting_leaf_eval) {
