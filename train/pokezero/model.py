@@ -41,10 +41,11 @@ class ModelConfig:
     n_heads: int = 4
     n_layers: int = 4
     d_ff: int = 256
+    dropout: float = 0.10
 
 
 class PreLNTransformerBlock(nn.Module):
-    def __init__(self, d_model: int, n_heads: int, d_ff: int) -> None:
+    def __init__(self, d_model: int, n_heads: int, d_ff: int, dropout: float = 0.0) -> None:
         super().__init__()
         assert d_model % n_heads == 0
         self.d_model = d_model
@@ -57,6 +58,7 @@ class PreLNTransformerBlock(nn.Module):
 
         self.ln2 = nn.LayerNorm(d_model)
         self.ff1 = nn.Linear(d_model, d_ff)
+        self.ff_drop = nn.Dropout(dropout)
         self.ff2 = nn.Linear(d_ff, d_model)
 
     def forward(self, x: torch.Tensor, key_valid_mask: torch.Tensor) -> torch.Tensor:
@@ -76,7 +78,7 @@ class PreLNTransformerBlock(nn.Module):
         x = x + self.out_proj(attn_out)
 
         h2 = self.ln2(x)
-        x = x + self.ff2(F.gelu(self.ff1(h2)))
+        x = x + self.ff2(self.ff_drop(F.gelu(self.ff1(h2))))
         return x
 
 
@@ -98,7 +100,10 @@ class PokeZeroNet(nn.Module):
         )
 
         self.blocks = nn.ModuleList(
-            [PreLNTransformerBlock(d, self.cfg.n_heads, self.cfg.d_ff) for _ in range(self.cfg.n_layers)]
+            [
+                PreLNTransformerBlock(d, self.cfg.n_heads, self.cfg.d_ff, self.cfg.dropout)
+                for _ in range(self.cfg.n_layers)
+            ]
         )
         self.final_ln = nn.LayerNorm(d)
 
@@ -129,6 +134,7 @@ class PokeZeroNet(nn.Module):
         self.value_trunk = nn.Sequential(
             nn.Linear(3 * d, d),
             nn.GELU(),
+            nn.Dropout(self.cfg.dropout),
         )
         self.wdl_head = nn.Linear(d, 3)       # [win, draw, loss]
         self.score_diff_head = nn.Linear(d, 1)  # (my_pts - opp_pts) / 18

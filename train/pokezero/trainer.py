@@ -31,6 +31,7 @@ from .cpp_bridge import (
     NUM_CARD_SLOTS,
     SelfPlayPool,
     SingleGame,
+    generate_ismc_warmstart,
     run_batched_arena,
 )
 from .model import ModelConfig, PokeZeroNet, export_fp16_bundle
@@ -50,30 +51,37 @@ class TrainConfig:
     n_heads: int = 4
     n_layers: int = 4
     d_ff: int = 256
+    dropout: float = 0.10
 
-    # Self-play pool (Playout Cap Randomization + Multi-World Gumbel Sequential Halving)
+    # Optional Stage-0 fair ISMC supervised warm-start (0 = disabled / pure scratch)
+    warmstart_games: int = 0
+    warmstart_rollouts: int = 160
+    warmstart_epochs: int = 4
+
+    # Self-play pool (Playout Cap Randomization + Deeper Multi-World Gumbel Sequential Halving)
     num_concurrent_games: int = 512
-    fast_worlds: int = 2
+    fast_worlds: int = 1
     fast_m: int = 4
     fast_sims: int = 32
-    full_worlds: int = 4
+    full_worlds: int = 2
     full_m: int = 8
     full_sims: int = 128
-    full_prob: float = 0.30
+    full_prob: float = 0.35
 
-    # Training schedule
-    total_iterations: int = 60
-    games_per_iter: int = 2000
-    replay_capacity: int = 800_000
+    # Training schedule (calibrated ~1.1x fresh-data reuse ratio prevents value memorization!)
+    total_iterations: int = 80
+    games_per_iter: int = 1500
+    replay_capacity: int = 500_000
     min_replay_samples: int = 8192
     batch_size: int = 1024
-    train_steps_per_iter: int = 400
-    lr_max: float = 1.5e-3
-    lr_min: float = 1.5e-4
-    warmup_steps: int = 600
-    weight_decay: float = 1e-4
+    train_steps_per_iter: int = 120
+    lr_max: float = 6e-4
+    lr_min: float = 6e-5
+    warmup_steps: int = 300
+    weight_decay: float = 1e-3
+    value_label_smoothing: float = 0.05
     grad_clip: float = 1.0
-    ema_decay: float = 0.996
+    ema_decay: float = 0.992
 
     # Loss weights
     policy_loss_weight: float = 1.0
@@ -84,7 +92,7 @@ class TrainConfig:
     # Periodic Arena & Checkpointing
     eval_every: int = 5
     eval_pairs: int = 40  # 80 paired games live telemetry during training
-    eval_ch_worlds: int = 4
+    eval_ch_worlds: int = 2
     eval_ch_m: int = 8
     eval_ch_sims: int = 64
     save_every: int = 5
@@ -259,7 +267,11 @@ def compute_loss(
     else:
         pol_loss = per_sample_pol.mean() * 0.0
 
-    wdl_loss = F.cross_entropy(out["wdl_logits"], batch["wdl_target"].long())
+    wdl_loss = F.cross_entropy(
+        out["wdl_logits"],
+        batch["wdl_target"].long(),
+        label_smoothing=cfg.value_label_smoothing,
+    )
     sd_loss = F.smooth_l1_loss(out["score_diff"], batch["score_diff"])
     rt_loss = F.smooth_l1_loss(out["rem_turns"], batch["rem_turns"])
 
@@ -295,6 +307,7 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
         n_heads=cfg.n_heads,
         n_layers=cfg.n_layers,
         d_ff=cfg.d_ff,
+        dropout=cfg.dropout,
     )
     model = PokeZeroNet(model_cfg).to(device)
     ema_model = copy.deepcopy(model).eval()
@@ -319,6 +332,8 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
         model.load_state_dict(ckpt["model_state_dict"])
         ema_model.load_state_dict(ckpt["ema_state_dict"])
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+        for pg in optimizer.param_groups:
+            pg["weight_decay"] = cfg.weight_decay
         start_iter = int(ckpt["iteration"]) + 1
         global_step = int(ckpt["global_step"])
         total_games_so_far = int(ckpt.get("total_games", 0))
@@ -354,9 +369,133 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
     print(
         f"[PokeZero-2P] device={device} bf16={cfg.use_bf16 and device.type == 'cuda'} "
         f"params={model.count_parameters():,} games/iter={cfg.games_per_iter} "
-        f"iters={start_iter}..{cfg.total_iterations}",
+        f"iters={start_iter}..{cfg.total_iterations} "
+        f"(fast={cfg.fast_worlds}x{cfg.fast_sims // max(1, cfg.fast_worlds)}, "
+        f"full={cfg.full_worlds}x{cfg.full_sims // max(1, cfg.full_worlds)})",
         flush=True,
     )
+
+    # Optional Stage-0 fair ISMC supervised warm-start (skipped on --resume)
+    if not resume_path and cfg.warmstart_games > 0:
+        t_ws0 = time.perf_counter()
+        print(
+            f"[warmstart] Generating {cfg.warmstart_games} fair ISMC-{cfg.warmstart_rollouts} games...",
+            flush=True,
+        )
+        ws_data = generate_ismc_warmstart(
+            num_games=cfg.warmstart_games,
+            seed_base=cfg.seed * 777 + 12345,
+            rollouts=cfg.warmstart_rollouts,
+        )
+        n_ws = int(ws_data["wdl_target"].shape[0]) if ws_data else 0
+        t_gen = time.perf_counter() - t_ws0
+        print(
+            f"[warmstart] Generated {n_ws:,} samples in {t_gen:.1f}s; running {cfg.warmstart_epochs} supervised epochs...",
+            flush=True,
+        )
+        # Contiguous tail split -> 100% game-disjoint validation set (zero same-game leakage!)
+        val_n = min(4096, max(1, n_ws // 10))
+        split = max(1, n_ws - val_n)
+        tr_idx = np.arange(0, split, dtype=np.int64)
+        val_idx = np.arange(split, n_ws, dtype=np.int64)
+
+        use_amp = cfg.use_bf16 and device.type == "cuda"
+        ws_opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=cfg.weight_decay)
+        vm: dict[str, float] = {"pol_loss": float("nan"), "wdl_loss": float("nan"), "sd_loss": float("nan")}
+        raw_val_wdl = float("nan")
+        if n_ws > 0:
+            for ep in range(1, cfg.warmstart_epochs + 1):
+                model.train()
+                ep_perm = rng.permutation(tr_idx)
+                for start in range(0, len(ep_perm), cfg.batch_size):
+                    bi = ep_perm[start : start + cfg.batch_size]
+                    if len(bi) == 0:
+                        continue
+                    b_t = {k: torch.from_numpy(v[bi]).to(device, non_blocking=True) for k, v in ws_data.items()}
+                    ws_opt.zero_grad(set_to_none=True)
+                    if use_amp:
+                        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                            out = train_model(b_t["obs_global"], b_t["obs_cards"], b_t["legal_mask"])
+                            loss, _ = compute_loss(out, b_t, cfg)
+                    else:
+                        out = train_model(b_t["obs_global"], b_t["obs_cards"], b_t["legal_mask"])
+                        loss, _ = compute_loss(out, b_t, cfg)
+                    loss.backward()
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+                    ws_opt.step()
+
+                model.eval()
+                with torch.inference_mode():
+                    vb = {k: torch.from_numpy(v[val_idx]).to(device) for k, v in ws_data.items()}
+                    vout = model(vb["obs_global"], vb["obs_cards"], vb["legal_mask"])
+                    raw_val_wdl = float(F.cross_entropy(vout["wdl_logits"], vb["wdl_target"].long()).item())
+                    _, vm = compute_loss(vout, vb, cfg)
+                print(
+                    f"[warmstart ep {ep}/{cfg.warmstart_epochs}] val_pol={vm['pol_loss']:.3f} "
+                    f"val_wdl_raw={raw_val_wdl:.3f} val_sd={vm['sd_loss']:.3f}",
+                    flush=True,
+                )
+
+        ema_model.load_state_dict(model.state_dict())
+        # Keep Stage-1 replay buffer 100% pure on-policy Gumbel self-play (no lingering ISMC imitation targets).
+        atomic_torch_save(
+            {
+                "iteration": 0,
+                "global_step": 0,
+                "total_games": 0,
+                "train_config": asdict(cfg),
+                "model_config": asdict(model_cfg),
+                "model_state_dict": model.state_dict(),
+                "ema_state_dict": ema_model.state_dict(),
+                "optimizer_state_dict": optimizer.state_dict(),
+            },
+            ckpt_dir / "gen_000_warmstart.pt",
+        )
+        # Immediate baseline Arena telemetry right after Stage-0 warm-start!
+        ws_rec: dict = {
+            "iter": 0,
+            "stage": "warmstart",
+            "warmstart_games": cfg.warmstart_games,
+            "warmstart_samples": n_ws,
+            "val_pol_ce": round(vm["pol_loss"], 4) if math.isfinite(vm["pol_loss"]) else None,
+            "val_wdl_ce": round(raw_val_wdl, 4) if math.isfinite(raw_val_wdl) else None,
+        }
+        if cfg.eval_every > 0 and cfg.eval_pairs > 0:
+            ema_model.eval()
+            ws_eval_fn = make_torch_eval_fn(infer_model, device, cfg.use_bf16)
+            r_leg = run_batched_arena(
+                eval_challenger=ws_eval_fn,
+                num_pairs=cfg.eval_pairs,
+                seed_base=500000,
+                opponent_mode=1,
+                ch_worlds=cfg.eval_ch_worlds,
+                ch_m=cfg.eval_ch_m,
+                ch_sims=cfg.eval_ch_sims,
+            )
+            r_ismc = run_batched_arena(
+                eval_challenger=ws_eval_fn,
+                num_pairs=cfg.eval_pairs,
+                seed_base=600000,
+                opponent_mode=2,
+                ismc_rollouts=320,
+                ch_worlds=cfg.eval_ch_worlds,
+                ch_m=cfg.eval_ch_m,
+                ch_sims=cfg.eval_ch_sims,
+            )
+            sl = summarize_paired_scores(r_leg["scores"])
+            si = summarize_paired_scores(r_ismc["scores"])
+            ws_rec["arena_vs_legacy"] = round(sl["win_rate"] * 100.0, 1)
+            ws_rec["arena_vs_legacy_ci95"] = [round(sl["ci95_low"] * 100.0, 1), round(sl["ci95_high"] * 100.0, 1)]
+            ws_rec["arena_vs_ismc320"] = round(si["win_rate"] * 100.0, 1)
+            ws_rec["arena_vs_ismc320_ci95"] = [round(si["ci95_low"] * 100.0, 1), round(si["ci95_high"] * 100.0, 1)]
+            print(
+                f"[warmstart Arena({cfg.eval_ch_sims}sim)] vsLegacy={sl['win_rate']*100:.1f}% "
+                f"vsISMC320={si['win_rate']*100:.1f}% (total warmstart {time.perf_counter()-t_ws0:.1f}s)",
+                flush=True,
+            )
+        ws_rec["elapsed_sec"] = round(time.perf_counter() - t_ws0, 2)
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(ws_rec) + "\n")
 
     last_summary: dict = {}
     t_start_all = time.perf_counter()
@@ -373,6 +512,7 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
             batches_run = 0
             new_samples = 0
 
+            fresh_chunks: list[dict[str, np.ndarray]] = []
             while True:
                 g_b, c_b, m_b = pool.step_collect()
                 if g_b.shape[0] == 0:
@@ -383,12 +523,38 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
                 batches_run += 1
 
                 if pool.completed_count() >= 4096:
-                    new_samples += replay.add_batch(pool.drain_samples(65536))
+                    dr = pool.drain_samples(65536)
+                    if dr:
+                        fresh_chunks.append(dr)
                 games_now, _, _ = pool.stats()
                 if games_now >= target_games:
                     break
 
-            new_samples += replay.add_batch(pool.drain_samples(131072))
+            dr_tail = pool.drain_samples(131072)
+            if dr_tail:
+                fresh_chunks.append(dr_tail)
+
+            # Evaluate true OUT-OF-SAMPLE fresh_wdl_ce & fresh_pol_ce BEFORE training on new_samples!
+            fresh_wdl_ce = float("nan")
+            fresh_pol_ce = float("nan")
+            if fresh_chunks:
+                fresh_all = {
+                    k: np.concatenate([ch[k] for ch in fresh_chunks], axis=0)
+                    for k in fresh_chunks[0]
+                }
+                eval_n = min(2048, int(fresh_all["wdl_target"].shape[0]))
+                eval_idx = rng.choice(int(fresh_all["wdl_target"].shape[0]), size=eval_n, replace=False)
+                ema_model.eval()
+                with torch.inference_mode():
+                    fb = {k: torch.from_numpy(v[eval_idx]).to(device) for k, v in fresh_all.items()}
+                    fout = ema_model(fb["obs_global"], fb["obs_cards"], fb["legal_mask"])
+                    # Unsmoothed raw out-of-sample WDL cross-entropy for honest calibration tracking!
+                    fresh_wdl_ce = float(F.cross_entropy(fout["wdl_logits"], fb["wdl_target"].long()).item())
+                    _, fm = compute_loss(fout, fb, cfg)
+                    fresh_pol_ce = fm["pol_loss"]
+                new_samples = replay.add_batch(fresh_all)
+            else:
+                new_samples = 0
             games_after, turns_after, stale_after = pool.stats()
             it_games = games_after - games_before
             it_turns = (turns_after - turns_before) / max(1, it_games)
@@ -451,6 +617,8 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
                 "sp_sec": round(t_sp, 2),
                 "tr_sec": round(t_tr, 2),
                 "lr": round(get_lr(global_step), 6),
+                "fresh_wdl_ce": round(fresh_wdl_ce, 4) if math.isfinite(fresh_wdl_ce) else None,
+                "fresh_pol_ce": round(fresh_pol_ce, 4) if math.isfinite(fresh_pol_ce) else None,
                 **{k: round(v, 4) for k, v in agg.items()},
                 "elapsed_min": round((time.perf_counter() - t_start_all) / 60.0, 2),
             }
@@ -515,7 +683,8 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
             print(
                 f"[iter {it:03d}/{cfg.total_iterations}] games={total_games_so_far} "
                 f"({evals_per_sec:,.0f} eval/s, sp={t_sp:.1f}s tr={t_tr:.1f}s) "
-                f"loss={agg['loss']:.3f} (pol={agg['pol_loss']:.3f} wdl={agg['wdl_loss']:.3f}) "
+                f"loss={agg['loss']:.3f} (pol={agg['pol_loss']:.3f} wdl={agg['wdl_loss']:.3f} "
+                f"fresh_wdl={fresh_wdl_ce:.3f} fresh_pol={fresh_pol_ce:.3f}) "
                 f"buf={replay.size:,} turns={it_turns:.1f}{arena_str}",
                 flush=True,
             )
@@ -550,17 +719,28 @@ def parse_args() -> tuple[TrainConfig, str | None]:
     p.add_argument("--no-bf16", action="store_true")
     p.add_argument("--compile", action="store_true")
     p.add_argument("--seed", type=int, default=2026)
+    p.add_argument("--dropout", type=float, default=0.10)
+    p.add_argument("--warmstart-games", type=int, default=0)
+    p.add_argument("--warmstart-rollouts", type=int, default=160)
+    p.add_argument("--warmstart-epochs", type=int, default=4)
     p.add_argument("--num-games", type=int, default=512)
-    p.add_argument("--iters", type=int, default=60)
-    p.add_argument("--games-per-iter", type=int, default=2000)
-    p.add_argument("--replay-capacity", type=int, default=800_000)
+    p.add_argument("--fast-worlds", type=int, default=1)
+    p.add_argument("--fast-sims", type=int, default=32)
+    p.add_argument("--full-worlds", type=int, default=2)
+    p.add_argument("--full-sims", type=int, default=128)
+    p.add_argument("--full-prob", type=float, default=0.35)
+    p.add_argument("--iters", type=int, default=80)
+    p.add_argument("--games-per-iter", type=int, default=1500)
+    p.add_argument("--replay-capacity", type=int, default=500_000)
     p.add_argument("--min-replay", type=int, default=8192)
     p.add_argument("--batch-size", type=int, default=1024)
-    p.add_argument("--train-steps", type=int, default=400)
-    p.add_argument("--lr-max", type=float, default=1.5e-3)
-    p.add_argument("--lr-min", type=float, default=1.5e-4)
+    p.add_argument("--train-steps", type=int, default=120)
+    p.add_argument("--lr-max", type=float, default=6e-4)
+    p.add_argument("--lr-min", type=float, default=6e-5)
+    p.add_argument("--weight-decay", type=float, default=1e-3)
     p.add_argument("--eval-every", type=int, default=5)
     p.add_argument("--eval-pairs", type=int, default=40)
+    p.add_argument("--eval-worlds", type=int, default=2)
     p.add_argument("--eval-sims", type=int, default=64)
     p.add_argument("--save-every", type=int, default=5)
     p.add_argument("--resume", type=str, default=None)
@@ -572,7 +752,16 @@ def parse_args() -> tuple[TrainConfig, str | None]:
         use_bf16=not args.no_bf16,
         use_compile=args.compile,
         seed=args.seed,
+        dropout=args.dropout,
+        warmstart_games=args.warmstart_games,
+        warmstart_rollouts=args.warmstart_rollouts,
+        warmstart_epochs=args.warmstart_epochs,
         num_concurrent_games=args.num_games,
+        fast_worlds=args.fast_worlds,
+        fast_sims=args.fast_sims,
+        full_worlds=args.full_worlds,
+        full_sims=args.full_sims,
+        full_prob=args.full_prob,
         total_iterations=args.iters,
         games_per_iter=args.games_per_iter,
         replay_capacity=args.replay_capacity,
@@ -581,8 +770,10 @@ def parse_args() -> tuple[TrainConfig, str | None]:
         train_steps_per_iter=args.train_steps,
         lr_max=args.lr_max,
         lr_min=args.lr_min,
+        weight_decay=args.weight_decay,
         eval_every=args.eval_every,
         eval_pairs=args.eval_pairs,
+        eval_ch_worlds=args.eval_worlds,
         eval_ch_sims=args.eval_sims,
         save_every=args.save_every,
     )

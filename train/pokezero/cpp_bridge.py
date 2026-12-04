@@ -187,6 +187,22 @@ def load_lib(force_rebuild: bool = False) -> ctypes.CDLL:
     lib.pz_search_result.argtypes = [_C_VOID_P, _C_FLOAT_P]
     lib.pz_search_result.restype = ctypes.c_int
 
+    lib.pz_generate_ismc_games.argtypes = [
+        ctypes.c_int,
+        ctypes.c_uint32,
+        ctypes.c_int,
+        ctypes.c_int,
+        _C_FLOAT_P,
+        _C_FLOAT_P,
+        _C_UINT8_P,
+        _C_FLOAT_P,
+        _C_FLOAT_P,
+        _C_INT8_P,
+        _C_FLOAT_P,
+        _C_FLOAT_P,
+    ]
+    lib.pz_generate_ismc_games.restype = ctypes.c_int
+
     _LIB_SINGLETON = lib
     return lib
 
@@ -523,3 +539,48 @@ def search_single_position(
         return chosen, out_pi
     finally:
         lib.pz_search_destroy(sptr)
+
+
+def generate_ismc_warmstart(
+    num_games: int,
+    seed_base: int = 300000,
+    rollouts: int = 160,
+) -> dict[str, np.ndarray]:
+    """Generates fair ISMC self-play games in parallel via C++ OpenMP for Stage-0 warm-start."""
+    lib = load_lib()
+    if num_games <= 0:
+        return {}
+    max_samples = num_games * 160
+    out_g = np.empty((max_samples, GLOBAL_DIM), dtype=np.float32)
+    out_c = np.empty((max_samples, NUM_CARD_SLOTS, CARD_FEAT_DIM), dtype=np.float32)
+    out_m = np.empty((max_samples, NUM_ACTIONS), dtype=np.uint8)
+    out_pi = np.empty((max_samples, NUM_ACTIONS), dtype=np.float32)
+    out_pw = np.empty((max_samples,), dtype=np.float32)
+    out_wdl = np.empty((max_samples,), dtype=np.int8)
+    out_sd = np.empty((max_samples,), dtype=np.float32)
+    out_rt = np.empty((max_samples,), dtype=np.float32)
+
+    n = lib.pz_generate_ismc_games(
+        num_games,
+        seed_base,
+        rollouts,
+        max_samples,
+        out_g.ctypes.data_as(_C_FLOAT_P),
+        out_c.ctypes.data_as(_C_FLOAT_P),
+        out_m.ctypes.data_as(_C_UINT8_P),
+        out_pi.ctypes.data_as(_C_FLOAT_P),
+        out_pw.ctypes.data_as(_C_FLOAT_P),
+        out_wdl.ctypes.data_as(_C_INT8_P),
+        out_sd.ctypes.data_as(_C_FLOAT_P),
+        out_rt.ctypes.data_as(_C_FLOAT_P),
+    )
+    return {
+        "obs_global": out_g[:n],
+        "obs_cards": out_c[:n],
+        "legal_mask": out_m[:n],
+        "policy_target": out_pi[:n],
+        "policy_weight": out_pw[:n],
+        "wdl_target": out_wdl[:n],
+        "score_diff": out_sd[:n],
+        "rem_turns": out_rt[:n],
+    }

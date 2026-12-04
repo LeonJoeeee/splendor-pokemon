@@ -152,6 +152,10 @@ def test_smoke_training_resume_and_fp16_export(tmp_path: Path) -> None:
         use_bf16=False,
         use_compile=False,
         seed=101,
+        dropout=0.10,
+        warmstart_games=4,
+        warmstart_rollouts=16,
+        warmstart_epochs=1,
         num_concurrent_games=8,
         fast_worlds=2,
         fast_m=2,
@@ -178,6 +182,9 @@ def test_smoke_training_resume_and_fp16_export(tmp_path: Path) -> None:
     assert np.isfinite(summary["loss"])
     assert np.isfinite(summary["pol_loss"])
     assert np.isfinite(summary["wdl_loss"])
+    assert summary["fresh_wdl_ce"] is not None and np.isfinite(summary["fresh_wdl_ce"])
+    assert summary["fresh_pol_ce"] is not None and np.isfinite(summary["fresh_pol_ce"])
+    assert (out_dir / "checkpoints" / "gen_000_warmstart.pt").exists()
     assert "arena_vs_legacy" in summary
     assert "arena_vs_ismc320" in summary
 

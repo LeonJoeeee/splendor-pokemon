@@ -32,10 +32,9 @@ namespace pokezero {
 namespace {
 
 constexpr float kGumbelCVisit = 50.0f;
-constexpr float kGumbelCScale = 1.0f;
+constexpr float kGumbelCScale = 0.1f;
 constexpr float kInternalCPuct = 1.5f;
 constexpr int kMaxGameRLSteps = 600;
-constexpr int kMaxTreeNodes = 256;  // per determinized world tree (plenty for <=128 sims/world)
 
 struct SplitMix64 {
   uint64_t x;
@@ -325,7 +324,8 @@ struct MultiWorldSearch {
   }
 
   float sigma_transform(float q01, int32_t max_visits) const {
-    return (kGumbelCVisit + static_cast<float>(max_visits)) * kGumbelCScale * q01;
+    float avg_max_n = static_cast<float>(max_visits) / static_cast<float>(std::max(1, num_worlds));
+    return (kGumbelCVisit + avg_max_n) * kGumbelCScale * q01;
   }
 
   void setup_phase() {
@@ -1861,6 +1861,113 @@ int pz_game_fingerprint(void* gptr, char* out_buf, int buf_len) {
   std::memcpy(out_buf, fp.data(), n);
   out_buf[n] = '\0';
   return n;
+}
+
+// Fast OpenMP parallel fair ISMC self-play generator for optional Stage-0 warm-start.
+// Every move is strictly fair (redact_for_player inside choose_cpp_ismc_move, zero peeking).
+int pz_generate_ismc_games(
+    int num_games,
+    uint32_t seed_base,
+    int rollouts,
+    int max_samples,
+    float* out_global,
+    float* out_cards,
+    uint8_t* out_mask,
+    float* out_policy,
+    float* out_policy_weight,
+    int8_t* out_wdl,
+    float* out_score_diff,
+    float* out_rem_turns) {
+  if (num_games <= 0 || max_samples <= 0) return 0;
+  std::vector<std::vector<TrainingSample>> per_game(num_games);
+
+  #pragma omp parallel for schedule(dynamic, 1)
+  for (int g = 0; g < num_games; ++g) {
+    RLState rs = RLState::from_game(create_game(2, seed_base + static_cast<uint32_t>(g) * 97u, true));
+    std::vector<PendingStepRecord> ep;
+    ep.reserve(80);
+    int guard = 0;
+    while (!rs.gs.is_game_over && guard++ < kMaxGameRLSteps) {
+      uint8_t mask[kNumActions];
+      int n_leg = legal_rl_mask(rs, mask);
+      if (n_leg == 0) {
+        apply_rl_pass_in_place(rs);
+        continue;
+      }
+      if (rs.gs.awaiting_discard) {
+        EngineAction da = cpp_smart_discard(rs.gs, rs.gs.current_player);
+        for (int t = 0; t < 6; ++t) {
+          for (int k = 0; k < da.vals[t] && rs.gs.awaiting_discard; ++k) {
+            uint8_t dm[kNumActions];
+            int dl = legal_rl_mask(rs, dm);
+            PendingStepRecord rec{};
+            encode_obs_2p(rs, rs.gs.current_player, rec.obs_global, rec.obs_cards);
+            std::memcpy(rec.legal_mask, dm, sizeof(dm));
+            std::memset(rec.policy_target, 0, sizeof(rec.policy_target));
+            rec.policy_target[62 + t] = 1.0f;
+            rec.policy_weight = (dl > 1) ? 1.0f : 0.0f;
+            rec.player_idx = static_cast<int8_t>(rs.gs.current_player);
+            rec.turn_number = rs.gs.turn_number;
+            ep.push_back(rec);
+            apply_rl_action_in_place(rs, 62 + t);
+          }
+        }
+        continue;
+      }
+
+      EngineAction act = choose_cpp_ismc_move(rs.gs, rollouts);
+      int rid = encode_engine_action_to_rl(rs.gs, act);
+      if (rid < 0 || !mask[rid]) {
+        apply_action_in_place(rs.gs, act);
+        continue;
+      }
+      PendingStepRecord rec{};
+      encode_obs_2p(rs, rs.gs.current_player, rec.obs_global, rec.obs_cards);
+      std::memcpy(rec.legal_mask, mask, sizeof(mask));
+      std::memset(rec.policy_target, 0, sizeof(rec.policy_target));
+      rec.policy_target[rid] = 1.0f;
+      rec.policy_weight = (n_leg > 1) ? 1.0f : 0.0f;
+      rec.player_idx = static_cast<int8_t>(rs.gs.current_player);
+      rec.turn_number = rs.gs.turn_number;
+      ep.push_back(rec);
+      apply_rl_action_in_place(rs, rid);
+    }
+
+    if (!rs.gs.is_game_over) finish_game_in_place(rs.gs);
+    int final_turn = rs.gs.turn_number;
+    per_game[g].reserve(ep.size());
+    for (const auto& rec : ep) {
+      TrainingSample ts{};
+      std::memcpy(ts.obs_global, rec.obs_global, sizeof(ts.obs_global));
+      std::memcpy(ts.obs_cards, rec.obs_cards, sizeof(ts.obs_cards));
+      std::memcpy(ts.legal_mask, rec.legal_mask, sizeof(ts.legal_mask));
+      std::memcpy(ts.policy_target, rec.policy_target, sizeof(ts.policy_target));
+      ts.policy_weight = rec.policy_weight;
+      ts.wdl_target = static_cast<int8_t>(terminal_wdl_class(rs.gs, rec.player_idx));
+      int opp = 1 - rec.player_idx;
+      ts.score_diff = static_cast<float>(rs.gs.players[rec.player_idx].points -
+                                         rs.gs.players[opp].points) / 18.0f;
+      ts.rem_turns = std::min(2.0f, static_cast<float>(std::max(0, final_turn - static_cast<int>(rec.turn_number))) / 60.0f);
+      per_game[g].push_back(ts);
+    }
+  }
+
+  int written = 0;
+  for (int g = 0; g < num_games && written < max_samples; ++g) {
+    for (const auto& s : per_game[g]) {
+      if (written >= max_samples) break;
+      std::memcpy(out_global + static_cast<size_t>(written) * kGlobalDim, s.obs_global, sizeof(s.obs_global));
+      std::memcpy(out_cards + static_cast<size_t>(written) * kNumCardSlots * kCardFeatDim, s.obs_cards, sizeof(s.obs_cards));
+      std::memcpy(out_mask + static_cast<size_t>(written) * kNumActions, s.legal_mask, sizeof(s.legal_mask));
+      std::memcpy(out_policy + static_cast<size_t>(written) * kNumActions, s.policy_target, sizeof(s.policy_target));
+      out_policy_weight[written] = s.policy_weight;
+      out_wdl[written] = s.wdl_target;
+      out_score_diff[written] = s.score_diff;
+      out_rem_turns[written] = s.rem_turns;
+      ++written;
+    }
+  }
+  return written;
 }
 
 }  // extern "C"
