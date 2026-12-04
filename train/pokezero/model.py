@@ -134,7 +134,7 @@ class PokeZeroNet(nn.Module):
         self.value_trunk = nn.Sequential(
             nn.Linear(3 * d, d),
             nn.GELU(),
-            nn.Dropout(self.cfg.dropout),
+            nn.Dropout(min(0.5, self.cfg.dropout * 2.0)),
         )
         self.wdl_head = nn.Linear(d, 3)       # [win, draw, loss]
         self.score_diff_head = nn.Linear(d, 1)  # (my_pts - opp_pts) / 18

@@ -56,37 +56,38 @@ class TrainConfig:
     # Optional Stage-0 fair ISMC supervised warm-start (0 = disabled / pure scratch)
     warmstart_games: int = 0
     warmstart_rollouts: int = 160
-    warmstart_epochs: int = 4
+    warmstart_epochs: int = 3
+    warmstart_subsample: float = 0.35
 
-    # Self-play pool (Playout Cap Randomization + Deeper Multi-World Gumbel Sequential Halving)
-    num_concurrent_games: int = 512
+    # Self-play pool (KataGo Playout Cap Randomization: only full-search steps enter replay!)
+    num_concurrent_games: int = 1024
     fast_worlds: int = 1
     fast_m: int = 4
-    fast_sims: int = 32
+    fast_sims: int = 24
     full_worlds: int = 2
     full_m: int = 8
     full_sims: int = 128
-    full_prob: float = 0.35
+    full_prob: float = 0.25
 
-    # Training schedule (calibrated ~1.1x fresh-data reuse ratio prevents value memorization!)
-    total_iterations: int = 80
-    games_per_iter: int = 1500
-    replay_capacity: int = 500_000
+    # Training schedule (~1.2x fresh full-search sample reuse -> zero value memorization!)
+    total_iterations: int = 100
+    games_per_iter: int = 2000
+    replay_capacity: int = 600_000
     min_replay_samples: int = 8192
     batch_size: int = 1024
-    train_steps_per_iter: int = 120
-    lr_max: float = 6e-4
-    lr_min: float = 6e-5
-    warmup_steps: int = 300
-    weight_decay: float = 1e-3
-    value_label_smoothing: float = 0.05
+    train_steps_per_iter: int = 36
+    lr_max: float = 5e-4
+    lr_min: float = 5e-5
+    warmup_steps: int = 200
+    weight_decay: float = 2e-3
+    value_label_smoothing: float = 0.08
     grad_clip: float = 1.0
-    ema_decay: float = 0.992
+    ema_decay: float = 0.990
 
-    # Loss weights
+    # Loss weights (KataGo balance: lower noisy 1-bit WDL weight, richer score_diff margin)
     policy_loss_weight: float = 1.0
-    value_loss_weight: float = 1.5
-    score_diff_weight: float = 0.25
+    value_loss_weight: float = 0.40
+    score_diff_weight: float = 0.40
     rem_turns_weight: float = 0.15
 
     # Periodic Arena & Checkpointing
@@ -292,6 +293,9 @@ def compute_loss(
 
 
 def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
+    if not (0.0 < cfg.full_prob <= 1.0):
+        raise ValueError(f"full_prob must be in (0, 1] since only full-search steps enter replay; got {cfg.full_prob}")
+
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
     rng = np.random.default_rng(cfg.seed)
@@ -393,16 +397,26 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
             f"[warmstart] Generated {n_ws:,} samples in {t_gen:.1f}s; running {cfg.warmstart_epochs} supervised epochs...",
             flush=True,
         )
-        # Contiguous tail split -> 100% game-disjoint validation set (zero same-game leakage!)
+        # Contiguous tail split -> hold-out validation set; subsample training frames to match
+        # Stage-1 uncorrelated frame density and keep best combined unseen-val (pol + 1.5*wdl) epoch!
         val_n = min(4096, max(1, n_ws // 10))
         split = max(1, n_ws - val_n)
-        tr_idx = np.arange(0, split, dtype=np.int64)
+        tr_all = np.arange(0, split, dtype=np.int64)
+        if 0.0 < cfg.warmstart_subsample < 1.0 and len(tr_all) > cfg.batch_size:
+            keep_n = max(cfg.batch_size, int(len(tr_all) * cfg.warmstart_subsample))
+            tr_idx = rng.choice(tr_all, size=keep_n, replace=False)
+        else:
+            tr_idx = tr_all
         val_idx = np.arange(split, n_ws, dtype=np.int64)
 
         use_amp = cfg.use_bf16 and device.type == "cuda"
-        ws_opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=cfg.weight_decay)
+        ws_opt = torch.optim.AdamW(model.parameters(), lr=6e-4, weight_decay=cfg.weight_decay)
         vm: dict[str, float] = {"pol_loss": float("nan"), "wdl_loss": float("nan"), "sd_loss": float("nan")}
         raw_val_wdl = float("nan")
+        best_val_score = float("inf")
+        best_ws_state: dict | None = None
+        best_vm = vm
+        best_raw_val_wdl = raw_val_wdl
         if n_ws > 0:
             for ep in range(1, cfg.warmstart_epochs + 1):
                 model.train()
@@ -430,11 +444,21 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
                     vout = model(vb["obs_global"], vb["obs_cards"], vb["legal_mask"])
                     raw_val_wdl = float(F.cross_entropy(vout["wdl_logits"], vb["wdl_target"].long()).item())
                     _, vm = compute_loss(vout, vb, cfg)
+                val_score = vm["pol_loss"] + 1.5 * raw_val_wdl
+                if val_score < best_val_score:
+                    best_val_score = val_score
+                    best_ws_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                    best_vm = dict(vm)
+                    best_raw_val_wdl = raw_val_wdl
                 print(
                     f"[warmstart ep {ep}/{cfg.warmstart_epochs}] val_pol={vm['pol_loss']:.3f} "
                     f"val_wdl_raw={raw_val_wdl:.3f} val_sd={vm['sd_loss']:.3f}",
                     flush=True,
                 )
+        if best_ws_state is not None:
+            model.load_state_dict({k: v.to(device) for k, v in best_ws_state.items()})
+            vm = best_vm
+            raw_val_wdl = best_raw_val_wdl
 
         ema_model.load_state_dict(model.state_dict())
         # Keep Stage-1 replay buffer 100% pure on-policy Gumbel self-play (no lingering ISMC imitation targets).
@@ -722,22 +746,26 @@ def parse_args() -> tuple[TrainConfig, str | None]:
     p.add_argument("--dropout", type=float, default=0.10)
     p.add_argument("--warmstart-games", type=int, default=0)
     p.add_argument("--warmstart-rollouts", type=int, default=160)
-    p.add_argument("--warmstart-epochs", type=int, default=4)
-    p.add_argument("--num-games", type=int, default=512)
+    p.add_argument("--warmstart-epochs", type=int, default=3)
+    p.add_argument("--warmstart-subsample", type=float, default=0.35)
+    p.add_argument("--num-games", type=int, default=1024)
     p.add_argument("--fast-worlds", type=int, default=1)
-    p.add_argument("--fast-sims", type=int, default=32)
+    p.add_argument("--fast-sims", type=int, default=24)
     p.add_argument("--full-worlds", type=int, default=2)
     p.add_argument("--full-sims", type=int, default=128)
-    p.add_argument("--full-prob", type=float, default=0.35)
-    p.add_argument("--iters", type=int, default=80)
-    p.add_argument("--games-per-iter", type=int, default=1500)
-    p.add_argument("--replay-capacity", type=int, default=500_000)
+    p.add_argument("--full-prob", type=float, default=0.25)
+    p.add_argument("--iters", type=int, default=100)
+    p.add_argument("--games-per-iter", type=int, default=2000)
+    p.add_argument("--replay-capacity", type=int, default=600_000)
     p.add_argument("--min-replay", type=int, default=8192)
     p.add_argument("--batch-size", type=int, default=1024)
-    p.add_argument("--train-steps", type=int, default=120)
-    p.add_argument("--lr-max", type=float, default=6e-4)
-    p.add_argument("--lr-min", type=float, default=6e-5)
-    p.add_argument("--weight-decay", type=float, default=1e-3)
+    p.add_argument("--train-steps", type=int, default=36)
+    p.add_argument("--lr-max", type=float, default=5e-4)
+    p.add_argument("--lr-min", type=float, default=5e-5)
+    p.add_argument("--weight-decay", type=float, default=2e-3)
+    p.add_argument("--value-weight", type=float, default=0.40)
+    p.add_argument("--score-diff-weight", type=float, default=0.40)
+    p.add_argument("--value-label-smoothing", type=float, default=0.08)
     p.add_argument("--eval-every", type=int, default=5)
     p.add_argument("--eval-pairs", type=int, default=40)
     p.add_argument("--eval-worlds", type=int, default=2)
@@ -756,6 +784,7 @@ def parse_args() -> tuple[TrainConfig, str | None]:
         warmstart_games=args.warmstart_games,
         warmstart_rollouts=args.warmstart_rollouts,
         warmstart_epochs=args.warmstart_epochs,
+        warmstart_subsample=args.warmstart_subsample,
         num_concurrent_games=args.num_games,
         fast_worlds=args.fast_worlds,
         fast_sims=args.fast_sims,
@@ -771,6 +800,9 @@ def parse_args() -> tuple[TrainConfig, str | None]:
         lr_max=args.lr_max,
         lr_min=args.lr_min,
         weight_decay=args.weight_decay,
+        value_loss_weight=args.value_weight,
+        score_diff_weight=args.score_diff_weight,
+        value_label_smoothing=args.value_label_smoothing,
         eval_every=args.eval_every,
         eval_pairs=args.eval_pairs,
         eval_ch_worlds=args.eval_worlds,

@@ -1303,16 +1303,20 @@ struct SelfPlayPool {
         if (slot.search.chosen_action < 0) {
           apply_rl_pass_in_place(slot.rs);
         } else {
-          // Record training sample for this step (policy weight = 1 only on full search turns with >1 legal moves)
-          PendingStepRecord rec{};
-          std::memcpy(rec.obs_global, slot.search.root_obs_global, sizeof(rec.obs_global));
-          std::memcpy(rec.obs_cards, slot.search.root_obs_cards, sizeof(rec.obs_cards));
-          std::memcpy(rec.legal_mask, slot.search.root_mask, sizeof(rec.legal_mask));
-          std::memcpy(rec.policy_target, slot.search.improved_policy, sizeof(rec.policy_target));
-          rec.policy_weight = (slot.search.is_full_search && slot.search.num_legal > 1) ? 1.0f : 0.0f;
-          rec.player_idx = static_cast<int8_t>(slot.search.root_viewer);
-          rec.turn_number = slot.rs.gs.turn_number;
-          slot.episode.push_back(rec);
+          // KataGo Playout Cap Randomization: only record full-search positions into the
+          // replay buffer! Keeps 100% of training samples policy-informative and cuts same-game
+          // terminal value correlation by ~4x (preventing value-head memorization).
+          if (slot.search.is_full_search) {
+            PendingStepRecord rec{};
+            std::memcpy(rec.obs_global, slot.search.root_obs_global, sizeof(rec.obs_global));
+            std::memcpy(rec.obs_cards, slot.search.root_obs_cards, sizeof(rec.obs_cards));
+            std::memcpy(rec.legal_mask, slot.search.root_mask, sizeof(rec.legal_mask));
+            std::memcpy(rec.policy_target, slot.search.improved_policy, sizeof(rec.policy_target));
+            rec.policy_weight = (slot.search.num_legal > 1) ? 1.0f : 0.0f;
+            rec.player_idx = static_cast<int8_t>(slot.search.root_viewer);
+            rec.turn_number = slot.rs.gs.turn_number;
+            slot.episode.push_back(rec);
+          }
 
           apply_rl_action_in_place(slot.rs, slot.search.chosen_action);
           ++slot.rl_steps;

@@ -188,6 +188,20 @@ def test_smoke_training_resume_and_fp16_export(tmp_path: Path) -> None:
     assert "arena_vs_legacy" in summary
     assert "arena_vs_ismc320" in summary
 
+    # Verify KataGo Playout Cap Randomization: only full-search steps enter replay (no unforced policy_weight==0)!
+    from pokezero.cpp_bridge import SelfPlayPool
+    sp_pool = SelfPlayPool(num_games=4, base_seed=31415, fast_worlds=1, fast_m=2, fast_sims=2, full_worlds=1, full_m=2, full_sims=4, full_prob=0.25)
+    try:
+        while sp_pool.stats()[0] < 4:
+            g_b, c_b, m_b = sp_pool.step_collect()
+            sp_pool.step_apply(np.zeros(m_b.shape, dtype=np.float32), np.zeros(len(g_b), dtype=np.float32))
+        sp_batch = sp_pool.drain_samples()
+        unforced = sp_batch["legal_mask"].sum(axis=1) > 1
+        assert sp_batch["policy_weight"].size > 0
+        assert np.all(sp_batch["policy_weight"][unforced] == 1.0)
+    finally:
+        sp_pool.close()
+
     # Verify FP16 exported bundle loads cleanly and matches FP32 within < 1e-3!
     export_dir = out_dir / "export"
     assert (export_dir / "pokezero_2p_v1.fp16.bin").exists()
