@@ -50,3 +50,7 @@ app.*.map.json
 # Downloaded Pokémon artwork sprites (fetched at build time; never committed to public repo)
 /assets/sprites/*
 !/assets/sprites/.gitkeep
+
+# Trained PokeZero neural model binaries (copied at build time; never committed to public repo)
+/assets/models/*
+!/assets/models/.gitkeep

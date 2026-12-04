@@ -14,17 +14,17 @@
 - **手机即权威房主（零自建服务器）**：
   - **局域网 / 热点开房**：房主手机内置 WebSocket 权威裁判 + UDP 局域网自动发现，免配置直连。
   - **国内 4G/5G 远程开房 + 实时语音 & 可选摄像头**：基于声网（Agora）免费测试模式（仅需 1 个公开/个人测试 AppID，无需搭建 Token 服务器），支持一键生成微信口令码（`SPKM:...`）让好友粘贴即入房，并内置 Android 前台保活服务与防掉线断线重连/AI 托管接管。
-- **三档公平信息集 AI（后台 Isolate 运行，零偷看牌库）**：
-  - `休闲`（直觉上手）/ `进阶`（轻量公平蒙特卡洛）/ `大师`（公平信息集蒙特卡洛 ISMC + Common Random Numbers 降方差），严格在脱敏公开状态下搜索，不阻塞 UI 动画。
+- **四档公平信息集 AI（后台 Isolate 运行，零偷看牌库）**：
+  - `休闲`（直觉上手）/ `进阶`（轻量公平蒙特卡洛）/ `大师`（公平信息集蒙特卡洛 ISMC + Common Random Numbers 降方差）/ `冠军 PokeZero`（内置零依赖 C++17 ARM64 NEON 推理 + 多世界 MaxN CRN-PUCT 神经网络引擎，2–4 人统一最强；未放置权重时自动平滑降级为大师 ISMC），严格在脱敏公开状态下搜索，不阻塞 UI 动画。
 
-### 安卓构建与测试
+### 安卓构建与测试（面向骁龙 8 / `arm64-v8a`）
 
 ```bash
 cd app
 dart run tool/fetch_sprites.dart   # 拉取 55 张宝可梦离线精灵图到 gitignored 的 assets/sprites/
-flutter analyze && flutter test    # 静态检查 + 5,479 步 TS/Dart 黄金对齐 + UI/联机/AI 测试
-flutter build apk --release        # 构建可直接安装的安卓 Release APK
-# 也可按需构建精简 arm64 包：flutter build apk --release --split-per-abi
+# 可选：将训练好的 pokezero_uni_v1.fp16.bin 放入 gitignored 的 assets/models/（缺省时冠军档自动降级为大师 ISMC）
+flutter analyze && flutter test    # 静态检查 + 5,479 步 TS/Dart 黄金对齐 + UI/联机/AI/FFI 测试
+flutter build apk --release --target-platform android-arm64  # 构建纯净 arm64-v8a 骁龙 8 Release APK
 ```
 
 > **远程 4G/5G 开房提示**：房主仅需在 [声网控制台](https://console.agora.io/) 创建免费“测试模式（仅 AppID）”项目并粘贴 AppID 至 App「远程开房」设置，创建房间后点击「复制微信邀请码」发给好友即可（其余 3 位好友无需注册或单独填 AppID）。请勿将真实 AppID 提交到公开仓库。

@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import '../engine/engine.dart';
 import 'master_ai.dart';
+import 'pokezero_ffi.dart';
 import 'policy.dart';
 
 /// Derives a public-only deterministic seed so hidden state (rngSeed/drawPile)
@@ -54,6 +55,20 @@ GameAction? _chooseFromFairState(
               pubSeed,
               timeBudgetMs: timeBudgetMs,
             );
+    case AiDifficulty.champion:
+      final pz = PokeZeroEngine.instance.chooseMoveSync(
+        fairState,
+        pubSeed: pubSeed,
+      );
+      if (pz != null) return pz.action;
+      return timeBudgetMs == null
+          ? chooseMasterMove(moves, fairState, pubSeed)
+          : chooseMasterMove(
+              moves,
+              fairState,
+              pubSeed,
+              timeBudgetMs: timeBudgetMs,
+            );
   }
 }
 
@@ -82,14 +97,15 @@ GameAction? chooseAiMoveSync(
   );
 }
 
-/// Off-UI-thread AI computation using a background Dart Isolate.
+/// Off-UI-thread AI computation using a background Dart Isolate (or persistent
+/// native C++17 NEON PokeZero Isolate for `AiDifficulty.champion`).
 Future<GameAction?> chooseAiMoveAsync(
   GameState authoritativeState, {
   AiDifficulty difficulty = AiDifficulty.trainer,
   int seedSalt = 0,
   int? timeBudgetMs,
-}) {
-  if (authoritativeState.isGameOver) return Future.value(null);
+}) async {
+  if (authoritativeState.isGameOver) return null;
   final viewer = authoritativeState.currentPlayerIndex;
   final pubSeed = _publicDecisionSeed(authoritativeState, seedSalt);
   // Redact ONCE before crossing the Isolate boundary so hidden state never leaves host/UI.
@@ -98,6 +114,19 @@ Future<GameAction?> chooseAiMoveAsync(
     viewer,
     determinizeSeed: pubSeed ^ 0x5A5A5A5A,
   );
+  if (difficulty == AiDifficulty.champion && PokeZeroEngine.instance.isReady) {
+    final sims = (timeBudgetMs != null && timeBudgetMs > 0 && timeBudgetMs <= 120)
+        ? 64
+        : 96;
+    final worlds = sims >= 96 ? 4 : 2;
+    final pz = await PokeZeroEngine.instance.chooseMoveAsync(
+      fairState,
+      pubSeed: pubSeed,
+      numWorlds: worlds,
+      totalSims: sims,
+    );
+    if (pz != null) return pz.action;
+  }
   return Isolate.run(
     () => _chooseFromFairState(
       fairState,

@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'net/room_host.dart';
 import 'state/storage.dart';
+import 'ui/pokezero_loader.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/theme.dart';
 
@@ -11,6 +14,8 @@ Future<void> main() async {
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
   ]);
+  // Non-blocking startup load of native PokeZero neural engine (gracefully falls back to ISMC).
+  unawaited(PokeZeroFlutterLoader.initFromBundle());
   runApp(const SplendorPokemonApp());
 }
 
