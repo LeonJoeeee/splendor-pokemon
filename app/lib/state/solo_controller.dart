@@ -19,6 +19,7 @@ class SoloGameController extends GameSessionController {
   final bool hapticsEnabled;
 
   bool _disposed = false;
+  int _stateVersion = 0;
   bool _isAiThinking = false;
   int _aiGeneration = 0;
   Timer? _aiTimer;
@@ -58,6 +59,9 @@ class SoloGameController extends GameSessionController {
 
   @override
   GameState get game => _game;
+
+  @override
+  int get stateVersion => _stateVersion;
 
   @override
   int? get viewerIndex => 0;
@@ -182,6 +186,7 @@ class SoloGameController extends GameSessionController {
       final actorName = _game.currentPlayer.name;
       final next = applyAction(_game, action);
       _game = next;
+      _stateVersion++;
       _errorMessage = null;
       _resetDrafts();
       _statusBanner = _describeAction(actorName, action, next);
@@ -199,6 +204,7 @@ class SoloGameController extends GameSessionController {
     _aiTimer?.cancel();
     _isAiThinking = false;
     _game = freshGame;
+    _stateVersion = 0;
     _errorMessage = null;
     _statusBanner = null;
     _resetDrafts();
@@ -248,6 +254,7 @@ class SoloGameController extends GameSessionController {
     if (!current.isAI) {
       if (hasNoMoves(_game)) {
         _game = passTurn(_game);
+        _stateVersion++;
         _statusBanner = '${current.name} 无合法动作，已自动跳过';
         notifyListeners();
         unawaited(_persistSave());
@@ -285,6 +292,7 @@ class SoloGameController extends GameSessionController {
       _game = applyAction(_game, action);
       _statusBanner = _describeAction(actorName, action, _game);
     }
+    _stateVersion++;
     _isAiThinking = false;
     notifyListeners();
     await _persistSave();

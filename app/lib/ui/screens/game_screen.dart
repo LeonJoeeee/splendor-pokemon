@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 
 import '../../engine/engine.dart';
 import '../../state/game_session.dart';
+import '../animations/table_fx_events.dart';
+import '../animations/table_fx_overlay.dart';
 import '../theme.dart';
 import '../widgets/card_action_sheet.dart';
 import '../widgets/card_tile.dart';
@@ -33,6 +35,110 @@ class GameScreen extends StatefulWidget {
 
 class _GameScreenState extends State<GameScreen> {
   GameSessionController get c => widget.controller;
+
+  final TableAnchorRegistry _anchors = TableAnchorRegistry();
+  final TableFxController _fxController = TableFxController();
+
+  GameState? _prevGame;
+  int? _prevStateVersion;
+  bool _allowRefillAnim = false;
+  int _fxGen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncBaselineFromController();
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant GameScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      _fxGen++;
+      _fxController.clearAll();
+      _syncBaselineFromController();
+      widget.controller.addListener(_onControllerChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    _fxGen++;
+    _fxController.clearAll();
+    super.dispose();
+  }
+
+  void _syncBaselineFromController() {
+    if (widget.controller.hasActiveGame) {
+      _prevGame = widget.controller.game;
+      _prevStateVersion = widget.controller.stateVersion;
+    } else {
+      _prevGame = null;
+      _prevStateVersion = null;
+    }
+    _allowRefillAnim = false;
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    if (!c.hasActiveGame) {
+      _fxGen++;
+      _fxController.clearAll();
+      _prevGame = null;
+      _prevStateVersion = null;
+      _allowRefillAnim = false;
+      return;
+    }
+    final nextGame = c.game;
+    final nextVer = c.stateVersion;
+    final prevGame = _prevGame;
+    final prevVer = _prevStateVersion;
+
+    if (prevGame == null || prevVer == null) {
+      _prevGame = nextGame;
+      _prevStateVersion = nextVer;
+      _allowRefillAnim = false;
+      return;
+    }
+
+    if (nextVer == prevVer) {
+      // Pure UI update (draft selection, AI thinking indicator, media toggle, etc.)
+      return;
+    }
+
+    // Strictly animate ONLY consecutive transitions (newVer == prevVer + 1) of the same match!
+    // On resync/reconnect version gap, rewind, or rematch, clear pending FX cleanly.
+    final sameMatch = nextGame.rngSeed == prevGame.rngSeed &&
+        nextGame.players.length == prevGame.players.length &&
+        nextGame.turnNumber >= prevGame.turnNumber;
+    if (nextVer == prevVer + 1 && sameMatch) {
+      _allowRefillAnim = true;
+      final events = detectTableTransition(
+        prevGame,
+        nextGame,
+        viewerIndex: c.viewerIndex,
+      );
+      _prevGame = nextGame;
+      _prevStateVersion = nextVer;
+      if (events.isNotEmpty) {
+        final emitGen = _fxGen;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && emitGen == _fxGen) {
+            _fxController.emit(events, viewerIndex: c.viewerIndex);
+          }
+        });
+      }
+    } else {
+      _fxGen++;
+      _allowRefillAnim = false;
+      _fxController.clearAll();
+      _prevGame = nextGame;
+      _prevStateVersion = nextVer;
+    }
+  }
 
   Set<String> _evolutionTargetIds(GameState game, PlayerState? viewer) {
     if (viewer == null) return const {};
@@ -138,68 +244,92 @@ class _GameScreenState extends State<GameScreen> {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (c.roomCode != null)
-              ListTile(
-                leading: const Icon(Icons.meeting_room_rounded,
-                    color: AppPalette.gold),
-                title: Text('房间号：${c.roomCode}'),
-                subtitle: const Text('轻点复制发给好友'),
-                trailing: const Icon(Icons.copy, size: 18),
-                onTap: () {
-                  Clipboard.setData(ClipboardData(text: c.roomCode!));
-                  Navigator.of(ctx).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('已复制房间号')),
-                  );
-                },
-              ),
-            if (c.hasMediaControls)
-              ListTile(
-                leading: Icon(
-                  c.localSpeakerOn
-                      ? Icons.volume_up_rounded
-                      : Icons.hearing_rounded,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (c.roomCode != null)
+                ListTile(
+                  leading: const Icon(Icons.meeting_room_rounded,
+                      color: AppPalette.gold),
+                  title: Text('房间号：${c.roomCode}'),
+                  subtitle: const Text('轻点复制发给好友'),
+                  trailing: const Icon(Icons.copy, size: 18),
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: c.roomCode!));
+                    Navigator.of(ctx).pop();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('已复制房间号')),
+                    );
+                  },
                 ),
-                title: Text(c.localSpeakerOn ? '当前：扬声器外放' : '当前：听筒/耳机'),
+              if (c.hasMediaControls)
+                ListTile(
+                  leading: Icon(
+                    c.localSpeakerOn
+                        ? Icons.volume_up_rounded
+                        : Icons.hearing_rounded,
+                  ),
+                  title: Text(c.localSpeakerOn ? '当前：扬声器外放' : '当前：听筒/耳机'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    c.toggleSpeaker();
+                  },
+                ),
+              ValueListenableBuilder<bool>(
+                valueListenable: TableFxPrefs.animationsEnabled,
+                builder: (_, enabled, _) => SwitchListTile(
+                  secondary: Icon(
+                    enabled
+                        ? Icons.auto_awesome_rounded
+                        : Icons.motion_photos_off_rounded,
+                    color: enabled ? AppPalette.gold : AppPalette.textSecondary,
+                  ),
+                  title: const Text('桌面动画特效'),
+                  subtitle: const Text('飞牌、飞球、进化光环与翻牌入场'),
+                  value: enabled,
+                  onChanged: (v) {
+                    TableFxPrefs.setEnabled(v);
+                    if (!v) {
+                      _fxGen++;
+                      _fxController.clearAll();
+                    }
+                  },
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.menu_book_rounded),
+                title: const Text('规则速查'),
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  c.toggleSpeaker();
+                  showQuickRulesSheet(context);
                 },
               ),
-            ListTile(
-              leading: const Icon(Icons.menu_book_rounded),
-              title: const Text('规则速查'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                showQuickRulesSheet(context);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.history_rounded),
-              title: const Text('本局记录'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                _showLogSheet();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.exit_to_app_rounded,
-                  color: Colors.redAccent),
-              title: Text(
-                c.isOnline ? '离开房间返回首页' : '保存并返回首页',
-                style: const TextStyle(color: Colors.redAccent),
+              ListTile(
+                leading: const Icon(Icons.history_rounded),
+                title: const Text('本局记录'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _showLogSheet();
+                },
               ),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                widget.onExit();
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
+              ListTile(
+                leading: const Icon(Icons.exit_to_app_rounded,
+                    color: Colors.redAccent),
+                title: Text(
+                  c.isOnline ? '离开房间返回首页' : '保存并返回首页',
+                  style: const TextStyle(color: Colors.redAccent),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  widget.onExit();
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );
@@ -275,6 +405,7 @@ class _GameScreenState extends State<GameScreen> {
                         padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
                         child: OpponentTopBar(
                           controller: c,
+                          anchors: _anchors,
                           videoBuilder: widget.videoBuilder,
                           onTapPlayer: (idx) => showPlayerInspectorSheet(
                             context: context,
@@ -292,69 +423,100 @@ class _GameScreenState extends State<GameScreen> {
                         padding: const EdgeInsets.fromLTRB(8, 2, 8, 5),
                         child: Column(
                           children: [
-                            _TurnTickerStrip(controller: c),
+                            _TurnTickerStrip(
+                              controller: c,
+                              animateTransition: _allowRefillAnim &&
+                                  TableFxPrefs.animationsEnabled.value,
+                            ),
                             const SizedBox(height: 5),
                             SizedBox(
                               height: 60,
                               child: Row(
                                 children: [
                                   Expanded(
-                                    child: SpecialCardTile(
-                                      card:
-                                          game.decks[PileKey.legendary]!.faceUp.first,
-                                      deckRemaining:
-                                          c.deckRemaining(PileKey.legendary),
-                                      isLegendary: true,
-                                      affordable: viewer != null &&
-                                          game.decks[PileKey.legendary]!.faceUp
-                                                  .first !=
-                                              null &&
-                                          canAfford(
-                                            viewer,
-                                            game.decks[PileKey.legendary]!
-                                                .faceUp.first!,
-                                          ),
-                                      onTap: () {
-                                        final card = game
-                                            .decks[PileKey.legendary]!
-                                            .faceUp
-                                            .first;
-                                        if (card != null) {
-                                          _openCardSheet(
-                                            card,
-                                            fromReserved: false,
-                                          );
-                                        }
-                                      },
+                                    child: KeyedSubtree(
+                                      key: _anchors.keyFor('slot_legendary_0'),
+                                      child: CardRefillReveal(
+                                        cardKeyId: game
+                                                .decks[PileKey.legendary]!
+                                                .faceUp
+                                                .first
+                                                ?.id ??
+                                            '',
+                                        enabled: _allowRefillAnim &&
+                                            TableFxPrefs
+                                                .animationsEnabled.value,
+                                        child: SpecialCardTile(
+                                          card: game.decks[PileKey.legendary]!
+                                              .faceUp.first,
+                                          deckRemaining: c.deckRemaining(
+                                              PileKey.legendary),
+                                          isLegendary: true,
+                                          affordable: viewer != null &&
+                                              game.decks[PileKey.legendary]!
+                                                      .faceUp.first !=
+                                                  null &&
+                                              canAfford(
+                                                viewer,
+                                                game.decks[PileKey.legendary]!
+                                                    .faceUp.first!,
+                                              ),
+                                          onTap: () {
+                                            final card = game
+                                                .decks[PileKey.legendary]!
+                                                .faceUp
+                                                .first;
+                                            if (card != null) {
+                                              _openCardSheet(
+                                                card,
+                                                fromReserved: false,
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(width: 6),
                                   Expanded(
-                                    child: SpecialCardTile(
-                                      card:
-                                          game.decks[PileKey.rare]!.faceUp.first,
-                                      deckRemaining:
-                                          c.deckRemaining(PileKey.rare),
-                                      isLegendary: false,
-                                      affordable: viewer != null &&
-                                          game.decks[PileKey.rare]!.faceUp
-                                                  .first !=
-                                              null &&
-                                          canAfford(
-                                            viewer,
-                                            game.decks[PileKey.rare]!.faceUp
-                                                .first!,
-                                          ),
-                                      onTap: () {
-                                        final card = game
-                                            .decks[PileKey.rare]!.faceUp.first;
-                                        if (card != null) {
-                                          _openCardSheet(
-                                            card,
-                                            fromReserved: false,
-                                          );
-                                        }
-                                      },
+                                    child: KeyedSubtree(
+                                      key: _anchors.keyFor('slot_rare_0'),
+                                      child: CardRefillReveal(
+                                        cardKeyId: game.decks[PileKey.rare]!
+                                                .faceUp.first?.id ??
+                                            '',
+                                        enabled: _allowRefillAnim &&
+                                            TableFxPrefs
+                                                .animationsEnabled.value,
+                                        child: SpecialCardTile(
+                                          card: game
+                                              .decks[PileKey.rare]!.faceUp.first,
+                                          deckRemaining:
+                                              c.deckRemaining(PileKey.rare),
+                                          isLegendary: false,
+                                          affordable: viewer != null &&
+                                              game.decks[PileKey.rare]!.faceUp
+                                                      .first !=
+                                                  null &&
+                                              canAfford(
+                                                viewer,
+                                                game.decks[PileKey.rare]!.faceUp
+                                                    .first!,
+                                              ),
+                                          onTap: () {
+                                            final card = game
+                                                .decks[PileKey.rare]!
+                                                .faceUp
+                                                .first;
+                                            if (card != null) {
+                                              _openCardSheet(
+                                                card,
+                                                fromReserved: false,
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -380,6 +542,9 @@ class _GameScreenState extends State<GameScreen> {
                                     viewer: viewer,
                                     evoTargets: evoTargets,
                                     canReserveDeck: canReserve,
+                                    anchors: _anchors,
+                                    refillAnimEnabled: _allowRefillAnim &&
+                                        TableFxPrefs.animationsEnabled.value,
                                     onTapDeck: () => _confirmBlindReserve(stage),
                                     onTapCard: (card) => _openCardSheet(
                                       card,
@@ -398,6 +563,7 @@ class _GameScreenState extends State<GameScreen> {
                       // 4. Bottom thumb dock (tokens / discard / evolve + my status).
                       BottomTrainerDock(
                         controller: c,
+                        anchors: _anchors,
                         localVideoPreview: widget.localVideoPreview,
                         onOpenReserved: () {
                           if (viewer == null) return;
@@ -421,6 +587,12 @@ class _GameScreenState extends State<GameScreen> {
                         },
                       ),
                     ],
+                  ),
+
+                  // Non-blocking 60fps tabletop animation overlay (cards, balls, evolutions, banners).
+                  TableFxOverlay(
+                    controller: _fxController,
+                    anchors: _anchors,
                   ),
 
                   // Inline dismissible error banner if a move fails validation.
@@ -470,6 +642,8 @@ class _GameScreenState extends State<GameScreen> {
                     _VictoryOverlay(
                       game: game,
                       viewerIndex: c.viewerIndex,
+                      showConfetti: _allowRefillAnim &&
+                          TableFxPrefs.animationsEnabled.value,
                       onRematch: widget.onRematch,
                       onExit: widget.onExit,
                     ),
@@ -485,8 +659,12 @@ class _GameScreenState extends State<GameScreen> {
 
 class _TurnTickerStrip extends StatelessWidget {
   final GameSessionController controller;
+  final bool animateTransition;
 
-  const _TurnTickerStrip({required this.controller});
+  const _TurnTickerStrip({
+    required this.controller,
+    required this.animateTransition,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -501,23 +679,38 @@ class _TurnTickerStrip extends StatelessWidget {
                 : '轮到你了')
         : '${current.name} 思考中…';
 
-    return Container(
+    return AnimatedContainer(
+      duration: animateTransition
+          ? const Duration(milliseconds: 260)
+          : Duration.zero,
+      curve: Curves.easeOutCubic,
       height: 24,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: isFinalRound
             ? Colors.deepOrange.withValues(alpha: 0.25)
             : controller.isMyTurn
-                ? AppPalette.gold.withValues(alpha: 0.18)
+                ? AppPalette.gold.withValues(alpha: 0.20)
                 : AppPalette.surface.withValues(alpha: 0.75),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: isFinalRound
               ? Colors.deepOrangeAccent
               : controller.isMyTurn
-                  ? AppPalette.gold.withValues(alpha: 0.6)
+                  ? AppPalette.gold.withValues(alpha: 0.75)
                   : AppPalette.borderSubtle,
         ),
+        boxShadow: controller.isMyTurn || isFinalRound
+            ? [
+                BoxShadow(
+                  color: (isFinalRound
+                          ? Colors.deepOrangeAccent
+                          : AppPalette.gold)
+                      .withValues(alpha: 0.28),
+                  blurRadius: 8,
+                ),
+              ]
+            : null,
       ),
       child: Row(
         children: [
@@ -584,6 +777,8 @@ class _NormalTierRow extends StatelessWidget {
   final PlayerState? viewer;
   final Set<String> evoTargets;
   final bool canReserveDeck;
+  final TableAnchorRegistry anchors;
+  final bool refillAnimEnabled;
   final VoidCallback onTapDeck;
   final void Function(CardDef card) onTapCard;
 
@@ -594,6 +789,8 @@ class _NormalTierRow extends StatelessWidget {
     required this.viewer,
     required this.evoTargets,
     required this.canReserveDeck,
+    required this.anchors,
+    required this.refillAnimEnabled,
     required this.onTapDeck,
     required this.onTapCard,
   });
@@ -602,38 +799,49 @@ class _NormalTierRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        DeckStubTile(
-          key: Key('deck_tier_$stage'),
-          stage: stage,
-          remaining: deckRemaining,
-          canReserve: canReserveDeck,
-          onTap: onTapDeck,
+        KeyedSubtree(
+          key: anchors.keyFor('deck_$stage'),
+          child: DeckStubTile(
+            key: Key('deck_tier_$stage'),
+            stage: stage,
+            remaining: deckRemaining,
+            canReserve: canReserveDeck,
+            onTap: onTapDeck,
+          ),
         ),
         const SizedBox(width: 5),
         for (var i = 0; i < deck.faceUp.length; i++) ...[
           if (i > 0) const SizedBox(width: 4),
           Expanded(
-            child: deck.faceUp[i] == null
-                ? Container(
-                    decoration: BoxDecoration(
-                      color: AppPalette.surface.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.white10),
+            child: KeyedSubtree(
+              key: anchors.keyFor('slot_${stage}_$i'),
+              child: deck.faceUp[i] == null
+                  ? Container(
+                      decoration: BoxDecoration(
+                        color: AppPalette.surface.withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.white10),
+                      ),
+                      alignment: Alignment.center,
+                      child: const Text(
+                        '已空',
+                        style: TextStyle(fontSize: 10, color: Colors.white24),
+                      ),
+                    )
+                  : CardRefillReveal(
+                      cardKeyId: deck.faceUp[i]!.id,
+                      enabled: refillAnimEnabled,
+                      child: BoardCardTile(
+                        key: Key('card_${deck.faceUp[i]!.id}'),
+                        card: deck.faceUp[i]!,
+                        affordable: viewer != null &&
+                            canAfford(viewer!, deck.faceUp[i]!),
+                        isEvolutionTarget:
+                            evoTargets.contains(deck.faceUp[i]!.id),
+                        onTap: () => onTapCard(deck.faceUp[i]!),
+                      ),
                     ),
-                    alignment: Alignment.center,
-                    child: const Text(
-                      '已空',
-                      style: TextStyle(fontSize: 10, color: Colors.white24),
-                    ),
-                  )
-                : BoardCardTile(
-                    key: Key('card_${deck.faceUp[i]!.id}'),
-                    card: deck.faceUp[i]!,
-                    affordable:
-                        viewer != null && canAfford(viewer!, deck.faceUp[i]!),
-                    isEvolutionTarget: evoTargets.contains(deck.faceUp[i]!.id),
-                    onTap: () => onTapCard(deck.faceUp[i]!),
-                  ),
+            ),
           ),
         ],
       ],
@@ -644,12 +852,14 @@ class _NormalTierRow extends StatelessWidget {
 class _VictoryOverlay extends StatelessWidget {
   final GameState game;
   final int? viewerIndex;
+  final bool showConfetti;
   final VoidCallback? onRematch;
   final VoidCallback onExit;
 
   const _VictoryOverlay({
     required this.game,
     required this.viewerIndex,
+    required this.showConfetti,
     required this.onRematch,
     required this.onExit,
   });
@@ -669,11 +879,13 @@ class _VictoryOverlay extends StatelessWidget {
     final viewerWon = viewerIndex != null &&
         winnerIds.contains(game.players[viewerIndex!].id);
 
-    return Container(
-      color: Colors.black.withValues(alpha: 0.72),
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(24),
-      child: Container(
+    return Stack(
+      children: [
+        Container(
+          color: Colors.black.withValues(alpha: 0.72),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.all(24),
+          child: Container(
         constraints: const BoxConstraints(maxWidth: 360),
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
@@ -786,6 +998,14 @@ class _VictoryOverlay extends StatelessWidget {
           ],
         ),
       ),
+    ),
+        if (viewerWon && showConfetti)
+          Positioned.fill(
+            child: VictoryConfettiOverlay(
+              enabled: showConfetti,
+            ),
+          ),
+      ],
     );
   }
 }
