@@ -116,12 +116,13 @@ int _publicSeed(GameState state) {
 }
 
 List<double> _scores(GameState s) {
-  if (!s.isGameOver) return [0.5, 0.5];
+  final n = s.players.length;
+  if (!s.isGameOver) return List<double>.filled(n, 1.0 / n);
   final ws = gameWinners(s);
-  return [
-    ws.any((w) => w.id == 'P0') ? (1.0 / ws.length) : 0.0,
-    ws.any((w) => w.id == 'P1') ? (1.0 / ws.length) : 0.0,
-  ];
+  return List<double>.generate(
+    n,
+    (i) => ws.any((w) => w.id == 'P$i') ? (1.0 / ws.length) : 0.0,
+  );
 }
 
 Map<String, dynamic> _stateReply(GameState s, {String? action}) => {
@@ -130,7 +131,7 @@ Map<String, dynamic> _stateReply(GameState s, {String? action}) => {
       'isGameOver': s.isGameOver,
       'currentPlayer': s.currentPlayerIndex,
       'turn': s.turnNumber,
-      'points': [s.players[0].points, s.players[1].points],
+      'points': s.players.map((p) => p.points).toList(),
       'scores': _scores(s),
       'stalemate': s.isGameOver && s.players.every((p) => p.points < winThreshold),
       'fp': _fingerprint(s),
@@ -150,12 +151,14 @@ Future<void> main() async {
         break;
       } else if (cmd == 'new') {
         final seed = (msg['seed'] as num).toInt();
+        final numPlayers = ((msg['numPlayers'] as num?)?.toInt() ?? 2).clamp(2, 4);
         final evoRes = (msg['evolveFromReserved'] as bool?) ?? true;
+        final playerSeeds = List<PlayerSeed>.generate(
+          numPlayers,
+          (i) => PlayerSeed(id: 'P$i', name: 'P$i', isAI: true),
+        );
         state = createGame(
-          players: const [
-            PlayerSeed(id: 'P0', name: 'P0', isAI: true),
-            PlayerSeed(id: 'P1', name: 'P1', isAI: true),
-          ],
+          players: playerSeeds,
           cards: allCards,
           seed: seed,
           config: GameConfig(evolveFromReserved: evoRes),
