@@ -1,7 +1,10 @@
 // Unified portrait mobile tabletop screen shared by Solo and Multiplayer sessions.
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../audio/game_audio.dart';
 import '../../engine/engine.dart';
 import '../../state/game_session.dart';
 import '../animations/table_fx_events.dart';
@@ -48,6 +51,7 @@ class _GameScreenState extends State<GameScreen> {
   void initState() {
     super.initState();
     _syncBaselineFromController();
+    _syncTableAudio();
     widget.controller.addListener(_onControllerChanged);
   }
 
@@ -59,6 +63,7 @@ class _GameScreenState extends State<GameScreen> {
       _fxGen++;
       _fxController.clearAll();
       _syncBaselineFromController();
+      _syncTableAudio();
       widget.controller.addListener(_onControllerChanged);
     }
   }
@@ -68,7 +73,21 @@ class _GameScreenState extends State<GameScreen> {
     widget.controller.removeListener(_onControllerChanged);
     _fxGen++;
     _fxController.clearAll();
+    // Preserve voice ducking if returning to an active Agora voice lobby for rematch!
+    if (!c.hasMediaControls) {
+      unawaited(GameAudioManager.instance.setVoiceCallActive(false));
+    }
+    unawaited(GameAudioManager.instance.setBgmTrack(BgmTrack.lobby));
     super.dispose();
+  }
+
+  void _syncTableAudio() {
+    unawaited(GameAudioManager.instance.setVoiceCallActive(c.hasMediaControls));
+    if (!c.hasActiveGame) return;
+    final desired = c.game.endTriggeredByPlayerIndex != null
+        ? BgmTrack.finalRound
+        : BgmTrack.table;
+    unawaited(GameAudioManager.instance.setBgmTrack(desired));
   }
 
   void _syncBaselineFromController() {
@@ -124,6 +143,9 @@ class _GameScreenState extends State<GameScreen> {
       _prevGame = nextGame;
       _prevStateVersion = nextVer;
       if (events.isNotEmpty) {
+        unawaited(
+          GameAudioManager.instance.playEvents(events, viewerIndex: c.viewerIndex),
+        );
         final emitGen = _fxGen;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && emitGen == _fxGen) {
@@ -137,6 +159,7 @@ class _GameScreenState extends State<GameScreen> {
       _fxController.clearAll();
       _prevGame = nextGame;
       _prevStateVersion = nextVer;
+      _syncTableAudio();
     }
   }
 
@@ -278,6 +301,40 @@ class _GameScreenState extends State<GameScreen> {
                     c.toggleSpeaker();
                   },
                 ),
+              ValueListenableBuilder<bool>(
+                valueListenable: GameAudioManager.instance.bgmEnabled,
+                builder: (_, enabled, _) => SwitchListTile(
+                  secondary: Icon(
+                    enabled
+                        ? Icons.music_note_rounded
+                        : Icons.music_off_rounded,
+                    color: enabled ? AppPalette.gold : AppPalette.textSecondary,
+                  ),
+                  title: const Text('背景音乐（BGM）'),
+                  subtitle: Text(
+                    c.hasMediaControls ? '语音频道开启时自动降音闪避' : '16-bit 风格原创配乐',
+                  ),
+                  value: enabled,
+                  onChanged: (v) =>
+                      unawaited(GameAudioManager.instance.setBgmEnabled(v)),
+                ),
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: GameAudioManager.instance.sfxEnabled,
+                builder: (_, enabled, _) => SwitchListTile(
+                  secondary: Icon(
+                    enabled
+                        ? Icons.graphic_eq_rounded
+                        : Icons.volume_off_rounded,
+                    color: enabled ? AppPalette.gold : AppPalette.textSecondary,
+                  ),
+                  title: const Text('对局音效（SFX）'),
+                  subtitle: const Text('取球、捕捉、进化与回合提示音'),
+                  value: enabled,
+                  onChanged: (v) =>
+                      unawaited(GameAudioManager.instance.setSfxEnabled(v)),
+                ),
+              ),
               ValueListenableBuilder<bool>(
                 valueListenable: TableFxPrefs.animationsEnabled,
                 builder: (_, enabled, _) => SwitchListTile(

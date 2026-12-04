@@ -1,13 +1,16 @@
 // Home screen: resume solo game, start solo, host/join room, rules & settings.
+import 'dart:async';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../audio/game_audio.dart';
 import '../../engine/types.dart';
 import '../../net/room_host.dart';
 import '../../state/game_serialization.dart';
 import '../../state/solo_controller.dart';
 import '../../state/storage.dart';
+import '../animations/table_fx_overlay.dart';
 import '../theme.dart';
 import '../widgets/player_drawers.dart';
 import '../widgets/pokeball_widget.dart';
@@ -49,10 +52,14 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(GameAudioManager.instance.setVoiceCallActive(false));
+    unawaited(GameAudioManager.instance.setBgmTrack(BgmTrack.lobby));
     _reload();
   }
 
   Future<void> _reload() async {
+    unawaited(GameAudioManager.instance.setVoiceCallActive(false));
+    unawaited(GameAudioManager.instance.setBgmTrack(BgmTrack.lobby));
     final saved = await widget.saveRepo.load();
     final settings = await widget.settingsStore.load();
     final cp = widget.hostCheckpointStore != null
@@ -250,7 +257,7 @@ class _HomeScreenState extends State<HomeScreen> {
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
               20,
               4,
@@ -289,6 +296,38 @@ class _HomeScreenState extends State<HomeScreen> {
                   subtitle: const Text('选球、捕捉与进化时轻微触感提示'),
                   value: haptics,
                   onChanged: (v) => setSheetState(() => haptics = v),
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: GameAudioManager.instance.bgmEnabled,
+                  builder: (_, bgmOn, _) => SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('背景音乐（BGM）'),
+                    subtitle: const Text('原创 16-bit 风格大厅/对局/最终轮配乐（连麦自动闪避）'),
+                    value: bgmOn,
+                    onChanged: (v) =>
+                        unawaited(GameAudioManager.instance.setBgmEnabled(v)),
+                  ),
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: GameAudioManager.instance.sfxEnabled,
+                  builder: (_, sfxOn, _) => SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('对局音效（SFX）'),
+                    subtitle: const Text('取球、捕捉、进化、最终轮与胜利提示音'),
+                    value: sfxOn,
+                    onChanged: (v) =>
+                        unawaited(GameAudioManager.instance.setSfxEnabled(v)),
+                  ),
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: TableFxPrefs.animationsEnabled,
+                  builder: (_, animOn, _) => SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('桌面动画特效'),
+                    subtitle: const Text('飞牌、飞球、进化光环与翻牌入场'),
+                    value: animOn,
+                    onChanged: (v) => unawaited(TableFxPrefs.setEnabled(v)),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 FilledButton(

@@ -1,8 +1,11 @@
 // Thumb-friendly bottom dock: Pokéball supply picker, contextual discard/evolution
 // bars, and persistent personal trainer status strip.
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../audio/game_audio.dart';
 import '../../data/cards.dart';
 import '../../engine/engine.dart';
 import '../../state/game_session.dart';
@@ -73,6 +76,7 @@ class BottomTrainerDock extends StatelessWidget {
         anchors: anchors,
         onTapBall: (c) {
           _haptic();
+          unawaited(GameAudioManager.instance.playSfx(SfxCue.ballPick));
           controller.toggleSupplyBall(c);
         },
         onConfirm: () {
