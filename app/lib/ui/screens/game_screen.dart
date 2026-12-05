@@ -16,6 +16,7 @@ import '../theme.dart';
 import '../widgets/card_action_sheet.dart';
 import '../widgets/card_helpers.dart';
 import '../widgets/card_tile.dart';
+import '../widgets/custom_audio_sheet.dart';
 import '../widgets/evolution_tracker_strip.dart';
 import '../widgets/opponent_bar.dart';
 import '../widgets/player_drawers.dart';
@@ -89,7 +90,7 @@ class _GameScreenState extends State<GameScreen> {
   void _syncTableAudio() {
     unawaited(GameAudioManager.instance.setVoiceCallActive(c.hasMediaControls));
     if (!c.hasActiveGame) return;
-    final desired = c.game.endTriggeredByPlayerIndex != null
+    final desired = GameAudioManager.isClimaxPhase(c.game)
         ? BgmTrack.finalRound
         : BgmTrack.table;
     unawaited(GameAudioManager.instance.setBgmTrack(desired));
@@ -152,7 +153,11 @@ class _GameScreenState extends State<GameScreen> {
       _prevStateVersion = nextVer;
       if (events.isNotEmpty) {
         unawaited(
-          GameAudioManager.instance.playEvents(events, viewerIndex: c.viewerIndex),
+          GameAudioManager.instance.playEvents(
+            events,
+            viewerIndex: c.viewerIndex,
+            nextGame: nextGame,
+          ),
         );
         final emitGen = _fxGen;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -327,22 +332,37 @@ class _GameScreenState extends State<GameScreen> {
                       unawaited(GameAudioManager.instance.setBgmEnabled(v)),
                 ),
               ),
-              ValueListenableBuilder<bool>(
-                valueListenable: GameAudioManager.instance.sfxEnabled,
-                builder: (_, enabled, _) => SwitchListTile(
-                  secondary: Icon(
-                    enabled
-                        ? Icons.graphic_eq_rounded
-                        : Icons.volume_off_rounded,
-                    color: enabled ? AppPalette.gold : AppPalette.textSecondary,
+                ValueListenableBuilder<bool>(
+                  valueListenable: GameAudioManager.instance.sfxEnabled,
+                  builder: (_, enabled, _) => SwitchListTile(
+                    secondary: Icon(
+                      enabled
+                          ? Icons.graphic_eq_rounded
+                          : Icons.volume_off_rounded,
+                      color:
+                          enabled ? AppPalette.gold : AppPalette.textSecondary,
+                    ),
+                    title: const Text('对局音效（SFX）'),
+                    subtitle: const Text('取球、经典收服、进化与回合 8-bit 提示音'),
+                    value: enabled,
+                    onChanged: (v) =>
+                        unawaited(GameAudioManager.instance.setSfxEnabled(v)),
                   ),
-                  title: const Text('对局音效（SFX）'),
-                  subtitle: const Text('取球、捕捉、进化与回合 8-bit 提示音'),
-                  value: enabled,
-                  onChanged: (v) =>
-                      unawaited(GameAudioManager.instance.setSfxEnabled(v)),
                 ),
-              ),
+                ListTile(
+                  key: const Key('in_game_custom_audio_btn'),
+                  leading: const Icon(
+                    Icons.library_music_rounded,
+                    color: AppPalette.gold,
+                  ),
+                  title: const Text('自定义音乐与经典音效'),
+                  subtitle: const Text('可导入《目标是宝可梦大师》《竹兰战》及进化/收服音效'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    showCustomAudioSheet(context);
+                  },
+                ),
               ValueListenableBuilder<bool>(
                 valueListenable: TableFxPrefs.animationsEnabled,
                 builder: (_, enabled, _) => SwitchListTile(
@@ -743,159 +763,182 @@ class _GameScreenState extends State<GameScreen> {
           const SizedBox(width: 12),
 
           // RIGHT PANE (39%): Persistent Trainer Command Console.
+          // Upper public half = Turn Ticker + Opponents + Public Supply Bank.
+          // Lower personal half = Evolution Tracker + Inline Reserved Hand + Personal Dock.
           Expanded(
             flex: 39,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // 1. Top Turn Ticker + inline quick action icons (Voice/Cam/Rules/Log/Menu).
-                Row(
+            child: LayoutBuilder(
+              builder: (context, rightBox) {
+                final spaciousH = rightBox.maxHeight >= 640.0;
+                final gap = spaciousH ? 8.0 : 5.0;
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: _TurnTickerStrip(
-                        controller: c,
-                        animateTransition: _allowRefillAnim &&
-                            TableFxPrefs.animationsEnabled.value,
-                        large: true,
-                      ),
+                    // 1. Top Turn Ticker + inline quick action icons (Voice/Cam/Rules/Log/Menu).
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _TurnTickerStrip(
+                            controller: c,
+                            animateTransition: _allowRefillAnim &&
+                                TableFxPrefs.animationsEnabled.value,
+                            large: true,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        if (c.hasMediaControls) ...[
+                          _TabletQuickBtn(
+                            icon: c.localMicMuted ? Icons.mic_off : Icons.mic,
+                            active: !c.localMicMuted,
+                            activeColor: AppPalette.emerald,
+                            tooltip: c.localMicMuted ? '开启麦克风' : '静音',
+                            onTap: c.toggleMic,
+                          ),
+                          const SizedBox(width: 4),
+                          _TabletQuickBtn(
+                            icon: c.localCameraOn
+                                ? Icons.videocam
+                                : Icons.videocam_off,
+                            active: c.localCameraOn,
+                            activeColor: AppPalette.cyanEvo,
+                            tooltip:
+                                c.localCameraOn ? '关闭摄像头' : '开启摄像头',
+                            onTap: c.toggleCamera,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        _TabletQuickBtn(
+                          icon: Icons.menu_book_rounded,
+                          active: false,
+                          activeColor: AppPalette.gold,
+                          tooltip: '规则速查',
+                          onTap: () => showQuickRulesSheet(context),
+                        ),
+                        const SizedBox(width: 4),
+                        _TabletQuickBtn(
+                          icon: Icons.history_rounded,
+                          active: false,
+                          activeColor: AppPalette.gold,
+                          tooltip: '本局记录',
+                          onTap: _showLogSheet,
+                        ),
+                        const SizedBox(width: 4),
+                        _TabletQuickBtn(
+                          icon: Icons.menu_rounded,
+                          active: false,
+                          activeColor: AppPalette.gold,
+                          tooltip: '菜单与设置',
+                          onTap: _openGameMenu,
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                    if (c.hasMediaControls) ...[
-                      _TabletQuickBtn(
-                        icon: c.localMicMuted ? Icons.mic_off : Icons.mic,
-                        active: !c.localMicMuted,
-                        activeColor: AppPalette.emerald,
-                        tooltip: c.localMicMuted ? '开启麦克风' : '静音',
-                        onTap: c.toggleMic,
-                      ),
-                      const SizedBox(width: 4),
-                      _TabletQuickBtn(
-                        icon:
-                            c.localCameraOn ? Icons.videocam : Icons.videocam_off,
-                        active: c.localCameraOn,
-                        activeColor: AppPalette.cyanEvo,
-                        tooltip: c.localCameraOn ? '关闭摄像头' : '开启摄像头',
-                        onTap: c.toggleCamera,
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    _TabletQuickBtn(
-                      icon: Icons.menu_book_rounded,
-                      active: false,
-                      activeColor: AppPalette.gold,
-                      tooltip: '规则速查',
-                      onTap: () => showQuickRulesSheet(context),
-                    ),
-                    const SizedBox(width: 4),
-                    _TabletQuickBtn(
-                      icon: Icons.history_rounded,
-                      active: false,
-                      activeColor: AppPalette.gold,
-                      tooltip: '本局记录',
-                      onTap: _showLogSheet,
-                    ),
-                    const SizedBox(width: 4),
-                    _TabletQuickBtn(
-                      icon: Icons.menu_rounded,
-                      active: false,
-                      activeColor: AppPalette.gold,
-                      tooltip: '菜单与设置',
-                      onTap: _openGameMenu,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
+                    SizedBox(height: gap),
 
-                // 2. Spacious 3-Opponent HUD strip (100% width).
-                OpponentTopBar(
-                  controller: c,
-                  anchors: _anchors,
-                  videoBuilder: widget.videoBuilder,
-                  showUtilityColumn: false,
-                  largeLayout: true,
-                  onTapPlayer: (idx) => showPlayerInspectorSheet(
-                    context: context,
-                    player: game.players[idx],
-                    isSelf: idx == c.viewerIndex,
-                    enlargedVideo:
-                        widget.videoBuilder?.call(context, idx, true),
-                  ),
-                  onOpenMenu: _openGameMenu,
-                ),
-                const SizedBox(height: 8),
+                    // 2. Spacious 3-Opponent HUD strip (100% width).
+                    OpponentTopBar(
+                      controller: c,
+                      anchors: _anchors,
+                      videoBuilder: widget.videoBuilder,
+                      showUtilityColumn: false,
+                      largeLayout: spaciousH,
+                      onTapPlayer: (idx) => showPlayerInspectorSheet(
+                        context: context,
+                        player: game.players[idx],
+                        isSelf: idx == c.viewerIndex,
+                        enlargedVideo:
+                            widget.videoBuilder?.call(context, idx, true),
+                      ),
+                      onOpenMenu: _openGameMenu,
+                    ),
+                    SizedBox(height: gap),
 
-                // 3. Expanded Personal Evolution Tracker Strip.
-                if (viewer != null) ...[
-                  SizedBox(
-                    height: evoProgress.isEmpty ? 42 : 84,
-                    child: EvolutionTrackerStrip(
-                      items: evoProgress,
-                      expanded: true,
-                      onTapItem: (item) {
-                        final target = item.availableTarget;
-                        if (target != null) {
-                          _openCardSheet(
-                            target,
-                            fromReserved: !item.availableOnBoard,
-                          );
-                        } else {
-                          showPlayerInspectorSheet(
-                            context: context,
+                    // 3. Public Supply Ball Bank — positioned in the upper public zone,
+                    //    cleanly separated from the player's own bottom resource dock!
+                    PublicSupplyBank(
+                      controller: c,
+                      anchors: _anchors,
+                      tabletConsoleMode: true,
+                      showBallNames: spaciousH,
+                    ),
+                    SizedBox(height: gap),
+
+                    // 4. Personal Evolution Tracker Strip.
+                    if (viewer != null) ...[
+                      SizedBox(
+                        height: evoProgress.isEmpty
+                            ? (spaciousH ? 40 : 28)
+                            : (spaciousH ? 80 : 60),
+                        child: EvolutionTrackerStrip(
+                          items: evoProgress,
+                          expanded: spaciousH,
+                          onTapItem: (item) {
+                            final target = item.availableTarget;
+                            if (target != null) {
+                              _openCardSheet(
+                                target,
+                                fromReserved: !item.availableOnBoard,
+                              );
+                            } else {
+                              showPlayerInspectorSheet(
+                                context: context,
+                                player: viewer,
+                                isSelf: true,
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                      SizedBox(height: gap),
+
+                      // 5. Inline 3-slot Reserved Hand panel (always visible on tablet!).
+                      Expanded(
+                        child: KeyedSubtree(
+                          key: _anchors.keyFor('my_reserved_tray'),
+                          child: _InlineReservedPanel(
                             player: viewer,
-                            isSelf: true,
-                          );
-                        }
+                            evolutionTargetIds: evoTargets,
+                            onTapCard: (card) =>
+                                _openCardSheet(card, fromReserved: true),
+                          ),
+                        ),
+                      ),
+                      SizedBox(height: gap),
+                    ] else
+                      const Spacer(),
+
+                    // 6. Redesigned Bottom Personal Trainer Dashboard ("手球" vs "折扣").
+                    BottomTrainerDock(
+                      controller: c,
+                      anchors: _anchors,
+                      tabletConsoleMode: true,
+                      inlineReservedVisible: viewer != null,
+                      localVideoPreview: widget.localVideoPreview,
+                      onOpenReserved: () {
+                        if (viewer == null) return;
+                        showReservedSheet(
+                          context: context,
+                          player: viewer,
+                          canActNow: c.isMyTurn &&
+                              !game.awaitingDiscard &&
+                              !game.awaitingEvolve,
+                          evolutionTargetIds: evoTargets,
+                          onTapCard: (card) =>
+                              _openCardSheet(card, fromReserved: true),
+                        );
+                      },
+                      onOpenTeam: () {
+                        if (viewer == null) return;
+                        showPlayerInspectorSheet(
+                          context: context,
+                          player: viewer,
+                          isSelf: true,
+                        );
                       },
                     ),
-                  ),
-                  const SizedBox(height: 8),
-
-                  // 4. Inline 3-slot Reserved Hand panel (always visible on tablet!).
-                  Expanded(
-                    child: KeyedSubtree(
-                      key: _anchors.keyFor('my_reserved_tray'),
-                      child: _InlineReservedPanel(
-                        player: viewer,
-                        evolutionTargetIds: evoTargets,
-                        onTapCard: (card) =>
-                            _openCardSheet(card, fromReserved: true),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ] else
-                  const Spacer(),
-
-                // 5. Enlarged 6-Ball Supply & Personal Trainer HUD Dock.
-                BottomTrainerDock(
-                  controller: c,
-                  anchors: _anchors,
-                  tabletConsoleMode: true,
-                  inlineReservedVisible: viewer != null,
-                  localVideoPreview: widget.localVideoPreview,
-                  onOpenReserved: () {
-                    if (viewer == null) return;
-                    showReservedSheet(
-                      context: context,
-                      player: viewer,
-                      canActNow: c.isMyTurn &&
-                          !game.awaitingDiscard &&
-                          !game.awaitingEvolve,
-                      evolutionTargetIds: evoTargets,
-                      onTapCard: (card) =>
-                          _openCardSheet(card, fromReserved: true),
-                    );
-                  },
-                  onOpenTeam: () {
-                    if (viewer == null) return;
-                    showPlayerInspectorSheet(
-                      context: context,
-                      player: viewer,
-                      isSelf: true,
-                    );
-                  },
-                ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -940,6 +983,16 @@ class _GameScreenState extends State<GameScreen> {
             large: portraitTablet,
           ),
         ),
+        // Public Supply Ball Bank placed ABOVE the card grid so players never
+        // confuse the shared ball pool with their own personal bottom ball dock.
+        Padding(
+          padding: EdgeInsets.fromLTRB(8, 0, 8, portraitTablet ? 6 : 4),
+          child: PublicSupplyBank(
+            controller: c,
+            anchors: _anchors,
+            tabletConsoleMode: false,
+          ),
+        ),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -952,12 +1005,16 @@ class _GameScreenState extends State<GameScreen> {
                 final cardGap = portraitTablet ? 7.0 : 4.0;
                 final specialH = portraitTablet
                     ? (availH * 0.115).clamp(72.0, 96.0)
-                    : (availH * 0.128).clamp(54.0, 68.0);
-                final trackerH = hasEvoItems
-                    ? (portraitTablet
-                        ? (availH * 0.11).clamp(72.0, 88.0)
-                        : (availH * 0.135).clamp(56.0, 72.0))
-                    : (availH >= 380 ? (portraitTablet ? 36.0 : 24.0) : 0.0);
+                    : (availH * 0.132).clamp(54.0, 68.0);
+                // On very short viewports (e.g. 360x640 during free evolution / discard),
+                // temporarily yield EvolutionTrackerStrip so the 3 card rows never overflow.
+                final trackerH = (availH < 340 && !portraitTablet)
+                    ? 0.0
+                    : hasEvoItems
+                        ? (portraitTablet
+                            ? (availH * 0.11).clamp(72.0, 88.0)
+                            : (availH * 0.135).clamp(52.0, 72.0))
+                        : (availH >= 380 ? (portraitTablet ? 36.0 : 24.0) : 0.0);
                 final gapTotal = trackerH > 0 ? 22.0 : 16.0;
                 final cardW = ((availW - deckW - 5.0 - cardGap * 3) / 4.0)
                     .clamp(56.0, 185.0);
@@ -965,7 +1022,7 @@ class _GameScreenState extends State<GameScreen> {
                     ? (cardW * 1.40).clamp(130.0, 224.0)
                     : (cardW * 1.48).clamp(88.0, 144.0);
                 final maxRowH = math.max(
-                  72.0,
+                  48.0,
                   (availH - specialH - trackerH - gapTotal) / 3.0,
                 );
                 final rowH = math.min(maxRowH, idealRowH);

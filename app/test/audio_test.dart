@@ -22,6 +22,9 @@ class _RecordingAudioBackend implements AudioBackend {
   }
 
   @override
+  void setOnFanfareComplete(VoidCallback? callback) {}
+
+  @override
   Future<bool> playBgmLoop(
     String path,
     double volume, {
@@ -57,9 +60,18 @@ class _RecordingAudioBackend implements AudioBackend {
   }
 
   @override
-  Future<void> playSfx(String assetPath, double volume) async {
-    playedSfx.add((assetPath, volume));
+  Future<bool> playSfx(
+    String path,
+    double volume, {
+    bool isDeviceFile = false,
+    bool isFanfare = false,
+  }) async {
+    playedSfx.add((path, volume));
+    return true;
   }
+
+  @override
+  Future<void> stopFanfare() async {}
 
   @override
   Future<void> dispose() async {}

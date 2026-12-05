@@ -460,6 +460,19 @@ class _TableFxOverlayState extends State<TableFxOverlay>
             duration: const Duration(milliseconds: 900),
           );
 
+          // 3. Classic Poké Ball wobble-lock + 3 golden stars painted ABOVE the flying card!
+          if (_isViewer(ev.actorIndex, viewerIndex)) {
+            final catchBall = isSpecial ||
+                    ev.paidTokens.contains(PayableToken.master)
+                ? PayableToken.master
+                : PayableToken.fromBallColor(ev.card.bonus);
+            _spawnClassicCatchSnap(
+              origin: start,
+              ballToken: catchBall,
+              isSpecial: isSpecial,
+            );
+          }
+
           // 3. Score + Permanent Discount popups.
           if (ev.pointsGained > 0) {
             _spawnPopup(
@@ -603,11 +616,19 @@ class _TableFxOverlayState extends State<TableFxOverlay>
                   box, ev.boardSlot!.anchorId, const Offset(0.5, 0.40), size)
               : _playerReserveCenter(box, ev.actorIndex, viewerIndex, size);
           final dest = _playerCenter(box, ev.actorIndex, viewerIndex, size);
-          _spawnEvolutionBurst(
-            origin: origin,
-            fromCard: ev.fromCard,
-            toCard: ev.toCard,
-          );
+          if (_isViewer(ev.actorIndex, viewerIndex)) {
+            _spawnClassicEvolutionTheater(
+              fromCard: ev.fromCard,
+              toCard: ev.toCard,
+              vpGain: ev.vpGain,
+            );
+          } else {
+            _spawnEvolutionBurst(
+              origin: origin,
+              fromCard: ev.fromCard,
+              toCard: ev.toCard,
+            );
+          }
           _spawnFlyingCard(
             start: origin,
             end: dest,
@@ -615,14 +636,16 @@ class _TableFxOverlayState extends State<TableFxOverlay>
             glowColor: AppPalette.cyanEvo,
             duration: const Duration(milliseconds: 960),
           );
-          _spawnPopup(
-            origin: Offset(
-              origin.dx,
-              (origin.dy - 30).clamp(56.0, size.height - 64),
-            ),
-            text: ev.vpGain > 0 ? '进化! +${ev.vpGain}分' : '免费进化!',
-            color: AppPalette.cyanEvo,
-          );
+          if (!_isViewer(ev.actorIndex, viewerIndex)) {
+            _spawnPopup(
+              origin: Offset(
+                origin.dx,
+                (origin.dy - 30).clamp(56.0, size.height - 64),
+              ),
+              text: ev.vpGain > 0 ? '进化! +${ev.vpGain}分' : '免费进化!',
+              color: AppPalette.cyanEvo,
+            );
+          }
           if (_isOpponent(ev.actorIndex, viewerIndex)) {
             _spawnOpponentCallout(
               actorIndex: ev.actorIndex,
@@ -1069,15 +1092,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     bool showLandingRing = false,
   }) {
     final dist = (end - start).distance;
-    // Dramatic high loft when start and end are close (viewer dock -> viewer tokens),
-    // and generous curved arc across long tabletop flights (bank -> top opponent).
-    final loft = highArc
-        ? math.max(145.0, dist * 0.52).clamp(145.0, 210.0)
-        : math.max(54.0, dist * 0.22).clamp(54.0, 110.0);
-    final mid = Offset(
-      (start.dx + end.dx) * 0.5 + arcSide * (highArc ? 34.0 : 28.0),
-      math.min(start.dy, end.dy) - loft,
-    );
+    final isCrossTable = dist >= 220.0;
     final vis = visualOfToken(token);
     _spawn(
       duration: Duration(milliseconds: highArc ? 920 : 840),
@@ -1085,6 +1100,33 @@ class _TableFxOverlayState extends State<TableFxOverlay>
         if (rawT < delayFrac) return const SizedBox.shrink();
         final isTablet = overlaySize.shortestSide >= 600.0;
         final ballSz = isTablet ? 40.0 : 32.0;
+
+        // Long cross-table flights (e.g. Top Public Supply Bank -> Bottom Personal Dock)
+        // curve gracefully sideways across the card grid and stay safely inside screen bounds;
+        // short adjacent flights (e.g. bank -> top opponent) loft cleanly upward.
+        final Offset mid;
+        if (isCrossTable) {
+          final lateral = arcSide * (highArc ? 56.0 : 40.0);
+          final midX = ((start.dx + end.dx) * 0.5 + lateral)
+              .clamp(28.0, math.max(28.0, overlaySize.width - 28.0))
+              .toDouble();
+          final midY = ((start.dy + end.dy) * 0.46)
+              .clamp(32.0, math.max(32.0, overlaySize.height - 32.0))
+              .toDouble();
+          mid = Offset(midX, midY);
+        } else {
+          final loft = highArc
+              ? math.max(115.0, dist * 0.50).clamp(115.0, 175.0)
+              : math.max(48.0, dist * 0.26).clamp(48.0, 96.0);
+          final midX = ((start.dx + end.dx) * 0.5 + arcSide * (highArc ? 34.0 : 28.0))
+              .clamp(24.0, math.max(24.0, overlaySize.width - 24.0))
+              .toDouble();
+          final midY = (math.min(start.dy, end.dy) - loft)
+              .clamp(24.0, math.max(24.0, overlaySize.height - 24.0))
+              .toDouble();
+          mid = Offset(midX, midY);
+        }
+
         final localT =
             ((rawT - delayFrac) / (1.0 - delayFrac)).clamp(0.0, 1.0);
         // Reserve final 18% of flight for crisp landing shockwave ripple at destination!
@@ -1266,6 +1308,394 @@ class _TableFxOverlayState extends State<TableFxOverlay>
                         ),
                 ),
               ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Classic non-blocking Pokéball wobble-click + 3 golden stars "Gotcha!" snap
+  /// played right at the caught card slot when the local player buys a Pokémon.
+  void _spawnClassicCatchSnap({
+    required Offset origin,
+    required PayableToken ballToken,
+    required bool isSpecial,
+  }) {
+    _spawn(
+      duration: const Duration(milliseconds: 920),
+      slotTag: 'viewer_catch_snap',
+      builder: (_, rawT, size) {
+        final isTablet = size.shortestSide >= 600.0;
+        final ballSz = isTablet ? 48.0 : 38.0;
+        final boxSz = isTablet ? 136.0 : 112.0;
+
+        // 0.00-0.44: Classic Pokéball double wobble (-24° -> +22° -> 0°)
+        // 0.44-0.54: Crisp lock-in flash ("咔哒!")
+        // 0.54-1.00: 3 iconic golden 4-point stars pop upward in a fan!
+        double tilt = 0.0;
+        double ballScale = 1.0;
+        double lockFlash = 0.0;
+        double starT = 0.0;
+
+        if (rawT < 0.14) {
+          ballScale = Curves.easeOutBack.transform(rawT / 0.14);
+        } else if (rawT < 0.46) {
+          final wt = (rawT - 0.14) / 0.32;
+          tilt = math.sin(wt * math.pi * 2.5) * 0.42 * (1.0 - wt * 0.25);
+        } else if (rawT < 0.56) {
+          final lt = (rawT - 0.46) / 0.10;
+          ballScale = 1.0 + math.sin(lt * math.pi) * 0.18;
+          lockFlash = 1.0 - lt;
+        } else {
+          starT = ((rawT - 0.52) / 0.48).clamp(0.0, 1.0);
+        }
+
+        final opacity = rawT > 0.80 ? (1.0 - (rawT - 0.80) / 0.20) : 1.0;
+        final left = (origin.dx - boxSz / 2)
+            .clamp(4.0, math.max(4.0, size.width - boxSz - 4.0))
+            .toDouble();
+        final top = (origin.dy - boxSz / 2)
+            .clamp(24.0, math.max(24.0, size.height - boxSz - 24.0))
+            .toDouble();
+
+        final starAngles = const [-0.62, 0.0, 0.62];
+        final starColor =
+            isSpecial ? AppPalette.legendaryAccent : AppPalette.gold;
+
+        return Positioned(
+          left: left,
+          top: top,
+          width: boxSz,
+          height: boxSz,
+          child: Opacity(
+            key: const Key('classic_catch_snap'),
+            opacity: opacity.clamp(0.0, 1.0),
+            child: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                if (lockFlash > 0)
+                  Container(
+                    width: ballSz * (1.4 + (1.0 - lockFlash) * 0.9),
+                    height: ballSz * (1.4 + (1.0 - lockFlash) * 0.9),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: lockFlash),
+                        width: 2.5,
+                      ),
+                    ),
+                  ),
+                Transform.rotate(
+                  angle: tilt,
+                  child: Transform.scale(
+                    scale: ballScale.clamp(0.1, 1.4),
+                    child: PokeBallOrb(token: ballToken, size: ballSz),
+                  ),
+                ),
+                if (starT > 0)
+                  for (var i = 0; i < 3; i++) ...[
+                    Builder(
+                      builder: (_) {
+                        final ease = Curves.easeOutCubic.transform(starT);
+                        final dx = math.sin(starAngles[i]) *
+                            (isTablet ? 44.0 : 34.0) *
+                            ease;
+                        final dy = -(ballSz * 0.55) -
+                            math.cos(starAngles[i]) *
+                                (isTablet ? 34.0 : 26.0) *
+                                ease +
+                            14.0 * starT * starT;
+                        final sOp = starT > 0.72
+                            ? (1.0 - (starT - 0.72) / 0.28)
+                            : 1.0;
+                        return Transform.translate(
+                          offset: Offset(dx, dy),
+                          child: Opacity(
+                            opacity: sOp.clamp(0.0, 1.0),
+                            child: _PixelStar(
+                              size: i == 1
+                                  ? (isTablet ? 22.0 : 18.0)
+                                  : (isTablet ? 16.0 : 13.0),
+                              color: i == 1 ? Colors.white : starColor,
+                              glowColor: starColor,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Classic Game Boy / GBA-inspired Evolution Theater overlay (2.15s, non-blocking,
+  /// synced 1:1 to `sfx_evolve.wav`) played ONLY when the local player evolves a Pokémon:
+  ///   - 0.00-0.12: Retro pixel theater pops in ("什么！？XX的样子……")
+  ///   - 0.12-0.56: Accelerating white-silhouette alternating flash (`fromCard` <-> `toCard`)
+  ///                + 8 spiraling cyan energy orbs converging inward
+  ///   - 0.56-0.66: Pure white radial starburst explosion (12 light beams)
+  ///   - 0.66-1.00: Evolved Pokémon bounces in with pixel sparkles ("恭喜！XX进化成了YY！")
+  void _spawnClassicEvolutionTheater({
+    required CardDef fromCard,
+    required CardDef toCard,
+    required int vpGain,
+  }) {
+    _spawn(
+      duration: const Duration(milliseconds: 2150),
+      slotTag: 'classic_evo_theater',
+      builder: (_, rawT, size) {
+        final isTablet = size.shortestSide >= 600.0;
+        final stageW =
+            math.min(size.width - 32.0, isTablet ? 376.0 : 292.0);
+        final stageH = isTablet ? 256.0 : 216.0;
+
+        final enter = rawT < 0.10
+            ? Curves.easeOutBack.transform(rawT / 0.10)
+            : 1.0;
+        final exitAlpha =
+            rawT > 0.88 ? (1.0 - (rawT - 0.88) / 0.12) : 1.0;
+
+        // Determine classic evolution phase.
+        final bool evolvedRevealed = rawT >= 0.64;
+        bool showToSprite = evolvedRevealed;
+        double whiteMix = 0.0;
+        double spriteScale = 1.0;
+        double flashBloom = 0.0;
+
+        if (rawT < 0.12) {
+          showToSprite = false;
+          spriteScale = 0.96;
+        } else if (rawT < 0.56) {
+          // Accelerating alternating frequency (t^2 ramp like classic GB/GBA!)
+          final p = (rawT - 0.12) / 0.44;
+          final cycles = (p * p * 14.0 + p * 3.0).floor();
+          showToSprite = cycles.isOdd;
+          // Bright white-silhouette glow intensifies smoothly toward the burst!
+          whiteMix = (0.35 + p * 0.62).clamp(0.0, 0.96);
+          spriteScale = 0.94 + 0.12 * math.sin(p * math.pi * 8);
+        } else if (rawT < 0.66) {
+          final bt = (rawT - 0.56) / 0.10;
+          showToSprite = bt >= 0.5;
+          whiteMix = 1.0 - bt * 0.6;
+          flashBloom = math.sin(bt * math.pi);
+          spriteScale = 0.85 + bt * 0.35;
+        } else {
+          final rt = ((rawT - 0.66) / 0.20).clamp(0.0, 1.0);
+          showToSprite = true;
+          whiteMix = (1.0 - rt) * 0.35;
+          spriteScale = 0.86 + Curves.easeOutBack.transform(rt) * 0.26;
+        }
+
+        final activeCard = showToSprite ? toCard : fromCard;
+        final spriteSz = isTablet ? 104.0 : 84.0;
+        final dialogue = evolvedRevealed
+            ? '恭喜！${fromCard.nameZh} 进化成了 ${toCard.nameZh}！${vpGain > 0 ? " (+$vpGain分)" : ""}'
+            : '什么！？${fromCard.nameZh} 的样子……';
+
+        return Positioned.fill(
+          child: Opacity(
+            key: const Key('classic_evo_theater'),
+            opacity: exitAlpha.clamp(0.0, 1.0),
+            child: Center(
+              child: Transform.scale(
+                scale: enter.clamp(0.2, 1.15),
+                child: Container(
+                  width: stageW,
+                  height: stageH,
+                  padding: const EdgeInsets.all(10),
+                  decoration: retroPanelDecoration(
+                    color: const Color(0xF50B1624),
+                    borderColor:
+                        evolvedRevealed ? AppPalette.gold : AppPalette.cyanEvo,
+                    borderWidth: 2.4,
+                    radius: 12,
+                    glowColor:
+                        evolvedRevealed ? AppPalette.gold : AppPalette.cyanEvo,
+                    hardShadowOffset: 4.0,
+                  ),
+                  child: Column(
+                    children: [
+                      // Classic GBA starfield evolution viewport.
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              gradient: RadialGradient(
+                                colors: evolvedRevealed
+                                    ? const [
+                                        Color(0xFF194B5C),
+                                        Color(0xFF0A1B2A),
+                                      ]
+                                    : const [
+                                        Color(0xFF15324E),
+                                        Color(0xFF070F1B),
+                                      ],
+                              ),
+                            ),
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                // 12 rotating light rays during buildup & reveal
+                                CustomPaint(
+                                  size: Size(stageW, stageH),
+                                  painter: _EvoStarburstPainter(
+                                    progress: rawT,
+                                    color: evolvedRevealed
+                                        ? AppPalette.gold
+                                        : AppPalette.cyanEvo,
+                                  ),
+                                ),
+                                // 8 converging energy orbs spiraling in during 0.12-0.56
+                                if (rawT >= 0.12 && rawT < 0.58)
+                                  for (var i = 0; i < 8; i++)
+                                    Builder(
+                                      builder: (_) {
+                                        final p = ((rawT - 0.12) / 0.46)
+                                            .clamp(0.0, 1.0);
+                                        final angle = (i * math.pi / 4.0) +
+                                            p * math.pi * 2.4;
+                                        final radius = (isTablet ? 92.0 : 74.0) *
+                                            (1.0 - Curves.easeInCubic.transform(p));
+                                        return Transform.translate(
+                                          offset: Offset(
+                                            math.cos(angle) * radius,
+                                            math.sin(angle) * radius * 0.68,
+                                          ),
+                                          child: Container(
+                                            width: 8,
+                                            height: 8,
+                                            decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: Colors.white,
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: AppPalette.cyanEvo,
+                                                  blurRadius: 8,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                // Rising celebration golden stars after reveal!
+                                if (evolvedRevealed)
+                                  for (var i = 0; i < 6; i++)
+                                    Builder(
+                                      builder: (_) {
+                                        final st = ((rawT - 0.64) / 0.36)
+                                            .clamp(0.0, 1.0);
+                                        final dx =
+                                            (i - 2.5) * (isTablet ? 44.0 : 34.0);
+                                        final dy = 26.0 -
+                                            st * (isTablet ? 86.0 : 68.0) -
+                                            (i.isEven ? 14.0 : 0.0);
+                                        return Transform.translate(
+                                          offset: Offset(dx, dy),
+                                          child: Opacity(
+                                            opacity: (1.0 - st * 0.65)
+                                                .clamp(0.0, 1.0),
+                                            child: _PixelStar(
+                                              size: i.isEven ? 16.0 : 12.0,
+                                              color: i.isEven
+                                                  ? AppPalette.gold
+                                                  : AppPalette.cyanEvo,
+                                              glowColor: i.isEven
+                                                  ? AppPalette.gold
+                                                  : AppPalette.cyanEvo,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                // Center alternating Pokémon sprite with white-silhouette flash!
+                                Transform.scale(
+                                  scale: spriteScale.clamp(0.1, 1.35),
+                                  child: ColorFiltered(
+                                    colorFilter: ColorFilter.mode(
+                                      Colors.white.withValues(
+                                        alpha: whiteMix.clamp(0.0, 1.0),
+                                      ),
+                                      BlendMode.srcATop,
+                                    ),
+                                    child: PokemonSprite(
+                                      dexId: activeCard.dexId,
+                                      nameZh: activeCard.nameZh,
+                                      accentColor: activeCard.bonus,
+                                      size: spriteSz,
+                                    ),
+                                  ),
+                                ),
+                                // Pure white burst flash bloom at climax (0.56-0.66)
+                                if (flashBloom > 0.01)
+                                  Positioned.fill(
+                                    child: ColoredBox(
+                                      color: Colors.white.withValues(
+                                        alpha: (flashBloom * 0.88).clamp(0.0, 1.0),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      // Authentic white-paper black-framed GBA Pokémon RPG dialogue box!
+                      Container(
+                        width: double.infinity,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isTablet ? 12 : 10,
+                          vertical: isTablet ? 8 : 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppPalette.cardFace,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: AppPalette.inkDark,
+                            width: 2.2,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  dialogue,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: isTablet ? 14 : 12,
+                                    fontWeight: FontWeight.w900,
+                                    color: AppPalette.inkDark,
+                                    height: 1.15,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '▼',
+                              style: TextStyle(
+                                fontSize: isTablet ? 11 : 9.5,
+                                color: const Color(0xFFD9383A),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         );
@@ -1816,4 +2246,99 @@ class _ConfettiPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ConfettiPainter oldDelegate) =>
       oldDelegate.t != t;
+}
+
+class _EvoStarburstPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+
+  const _EvoStarburstPainter({required this.progress, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final maxR = math.max(size.width, size.height) * 0.62;
+    final rot = progress * math.pi * 1.4;
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.20 + 0.14 * math.sin(progress * math.pi))
+      ..style = PaintingStyle.fill;
+
+    const rays = 12;
+    const halfSpread = 0.085;
+    for (var i = 0; i < rays; i++) {
+      final a = rot + i * (2 * math.pi / rays);
+      final path = Path()
+        ..moveTo(center.dx, center.dy)
+        ..lineTo(
+          center.dx + math.cos(a - halfSpread) * maxR,
+          center.dy + math.sin(a - halfSpread) * maxR,
+        )
+        ..lineTo(
+          center.dx + math.cos(a + halfSpread) * maxR,
+          center.dy + math.sin(a + halfSpread) * maxR,
+        )
+        ..close();
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EvoStarburstPainter oldDelegate) =>
+      oldDelegate.progress != progress || oldDelegate.color != color;
+}
+
+class _PixelStar extends StatelessWidget {
+  final double size;
+  final Color color;
+  final Color glowColor;
+
+  const _PixelStar({
+    required this.size,
+    required this.color,
+    required this.glowColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _PixelStarPainter(color: color, glowColor: glowColor),
+    );
+  }
+}
+
+class _PixelStarPainter extends CustomPainter {
+  final Color color;
+  final Color glowColor;
+
+  const _PixelStarPainter({required this.color, required this.glowColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final outer = size.width * 0.50;
+    final inner = size.width * 0.16;
+    final path = Path()
+      ..moveTo(cx, cy - outer)
+      ..lineTo(cx + inner, cy - inner)
+      ..lineTo(cx + outer, cy)
+      ..lineTo(cx + inner, cy + inner)
+      ..lineTo(cx, cy + outer)
+      ..lineTo(cx - inner, cy + inner)
+      ..lineTo(cx - outer, cy)
+      ..lineTo(cx - inner, cy - inner)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = glowColor.withValues(alpha: 0.45)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PixelStarPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.glowColor != glowColor;
 }

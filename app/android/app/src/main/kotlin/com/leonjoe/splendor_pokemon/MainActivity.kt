@@ -15,7 +15,13 @@ class MainActivity : FlutterActivity() {
     private val roomChannelName = "com.leonjoe.splendor_pokemon/room_service"
     private val bgmChannelName = "com.leonjoe.splendor_pokemon/custom_bgm"
     private val reqPickAudio = 41891
-    private val allowedTracks = setOf("lobby", "table", "finalRound")
+    private val allowedTracks = setOf(
+        "lobby",
+        "table",
+        "finalRound",
+        "sfx_buyCard",
+        "sfx_evolve",
+    )
     private val maxAudioBytes = 30L * 1024L * 1024L // 30 MB safety cap
 
     private var pendingPickResult: MethodChannel.Result? = null
