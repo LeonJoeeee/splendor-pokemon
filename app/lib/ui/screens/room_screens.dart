@@ -181,8 +181,11 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
             ],
           ),
           body: RetroFeltBackground(
-            child: ListView(
-              padding: const EdgeInsets.all(18),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: ListView(
+                  padding: const EdgeInsets.all(18),
               children: [
                 // Room code banner card.
                 Container(
@@ -385,6 +388,8 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
             ],
             ),
           ),
+          ),
+          ),
         );
       },
     );
@@ -487,8 +492,11 @@ class _JoinLanRoomScreenState extends State<JoinLanRoomScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('加入好友房间')),
       body: RetroFeltBackground(
-        child: ListView(
-          padding: const EdgeInsets.all(18),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.all(18),
         children: [
           if (widget.onJoinRemoteCode != null) ...[
             const Text(
@@ -600,6 +608,8 @@ class _JoinLanRoomScreenState extends State<JoinLanRoomScreen> {
           ],
         ],
         ),
+      ),
+      ),
       ),
     );
   }

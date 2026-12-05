@@ -18,6 +18,8 @@ class OpponentTopBar extends StatelessWidget {
   final VoidCallback onOpenMenu;
   final VideoBubbleBuilder? videoBuilder;
   final TableAnchorRegistry? anchors;
+  final bool showUtilityColumn;
+  final bool largeLayout;
 
   const OpponentTopBar({
     super.key,
@@ -26,6 +28,8 @@ class OpponentTopBar extends StatelessWidget {
     required this.onOpenMenu,
     this.videoBuilder,
     this.anchors,
+    this.showUtilityColumn = true,
+    this.largeLayout = false,
   });
 
   @override
@@ -38,14 +42,14 @@ class OpponentTopBar extends StatelessWidget {
     ];
 
     return SizedBox(
-      height: 74,
+      height: largeLayout ? 92 : 74,
       child: Row(
         children: [
           Expanded(
             child: Row(
               children: [
                 for (var i = 0; i < opponentIndices.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 5),
+                  if (i > 0) SizedBox(width: largeLayout ? 7 : 5),
                   Expanded(
                     child: KeyedSubtree(
                       key: anchors?.keyFor('player_${opponentIndices[i]}'),
@@ -60,6 +64,7 @@ class OpponentTopBar extends StatelessWidget {
                           opponentIndices[i],
                           false,
                         ),
+                        largeLayout: largeLayout,
                         onTap: () => onTapPlayer(opponentIndices[i]),
                       ),
                     ),
@@ -68,45 +73,48 @@ class OpponentTopBar extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 5),
-          Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (controller.hasMediaControls)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _MiniIconBtn(
-                      icon: controller.localMicMuted
-                          ? Icons.mic_off
-                          : Icons.mic,
-                      active: !controller.localMicMuted,
-                      activeColor: AppPalette.emerald,
-                      tooltip: controller.localMicMuted ? '开启麦克风' : '静音',
-                      onTap: controller.toggleMic,
-                    ),
-                    const SizedBox(width: 4),
-                    _MiniIconBtn(
-                      icon: controller.localCameraOn
-                          ? Icons.videocam
-                          : Icons.videocam_off,
-                      active: controller.localCameraOn,
-                      activeColor: AppPalette.cyanEvo,
-                      tooltip: controller.localCameraOn ? '关闭摄像头' : '开启摄像头',
-                      onTap: controller.toggleCamera,
-                    ),
-                  ],
+          if (showUtilityColumn) ...[
+            const SizedBox(width: 5),
+            Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (controller.hasMediaControls)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _MiniIconBtn(
+                        icon: controller.localMicMuted
+                            ? Icons.mic_off
+                            : Icons.mic,
+                        active: !controller.localMicMuted,
+                        activeColor: AppPalette.emerald,
+                        tooltip: controller.localMicMuted ? '开启麦克风' : '静音',
+                        onTap: controller.toggleMic,
+                      ),
+                      const SizedBox(width: 4),
+                      _MiniIconBtn(
+                        icon: controller.localCameraOn
+                            ? Icons.videocam
+                            : Icons.videocam_off,
+                        active: controller.localCameraOn,
+                        activeColor: AppPalette.cyanEvo,
+                        tooltip:
+                            controller.localCameraOn ? '关闭摄像头' : '开启摄像头',
+                        onTap: controller.toggleCamera,
+                      ),
+                    ],
+                  ),
+                if (controller.hasMediaControls) const SizedBox(height: 4),
+                _MiniIconBtn(
+                  icon: Icons.menu_rounded,
+                  active: false,
+                  activeColor: AppPalette.gold,
+                  tooltip: '菜单与规则',
+                  onTap: onOpenMenu,
                 ),
-              if (controller.hasMediaControls) const SizedBox(height: 4),
-              _MiniIconBtn(
-                icon: Icons.menu_rounded,
-                active: false,
-                activeColor: AppPalette.gold,
-                tooltip: '菜单与规则',
-                onTap: onOpenMenu,
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -164,6 +172,7 @@ class _OpponentMiniCard extends StatelessWidget {
   final bool isActiveTurn;
   final SeatMediaStatus? media;
   final Widget? videoWidget;
+  final bool largeLayout;
   final VoidCallback onTap;
 
   const _OpponentMiniCard({
@@ -172,6 +181,7 @@ class _OpponentMiniCard extends StatelessWidget {
     required this.isActiveTurn,
     required this.media,
     required this.videoWidget,
+    required this.largeLayout,
     required this.onTap,
   });
 
@@ -179,12 +189,18 @@ class _OpponentMiniCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final speaking = media?.speaking ?? false;
     final disconnected = media != null && !media!.connected && !player.isAI;
+    final avatarSz = largeLayout
+        ? (videoWidget != null ? 38.0 : 30.0)
+        : (videoWidget != null ? 28.0 : 22.0);
 
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4.5),
+        padding: EdgeInsets.symmetric(
+          horizontal: largeLayout ? 8 : 5,
+          vertical: largeLayout ? 7 : 4.5,
+        ),
         decoration: retroPanelDecoration(
           color: isActiveTurn
               ? AppPalette.surfaceElevated
@@ -195,13 +211,13 @@ class _OpponentMiniCard extends StatelessWidget {
                   ? AppPalette.gold
                   : AppPalette.borderSubtle,
           borderWidth: (speaking || isActiveTurn) ? 2.0 : 1.2,
-          radius: 7,
+          radius: largeLayout ? 9 : 7,
           glowColor: speaking
               ? AppPalette.emerald
               : isActiveTurn
                   ? AppPalette.gold
                   : null,
-          hardShadowOffset: 2.0,
+          hardShadowOffset: largeLayout ? 2.5 : 2.0,
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -210,8 +226,8 @@ class _OpponentMiniCard extends StatelessWidget {
               children: [
                 // Avatar or live camera bubble.
                 Container(
-                  width: videoWidget != null ? 28 : 22,
-                  height: videoWidget != null ? 28 : 22,
+                  width: avatarSz,
+                  height: avatarSz,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: AppPalette.bgDeep,
@@ -233,7 +249,7 @@ class _OpponentMiniCard extends StatelessWidget {
                                 : disconnected
                                     ? Icons.wifi_off_rounded
                                     : Icons.person_rounded,
-                            size: 13,
+                            size: largeLayout ? 17 : 13,
                             color: disconnected
                                 ? Colors.redAccent
                                 : isActiveTurn
@@ -243,7 +259,7 @@ class _OpponentMiniCard extends StatelessWidget {
                         ),
                   ),
                 ),
-                const SizedBox(width: 3.5),
+                SizedBox(width: largeLayout ? 6 : 3.5),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -251,12 +267,12 @@ class _OpponentMiniCard extends StatelessWidget {
                       Row(
                         children: [
                           if (isActiveTurn)
-                            const Padding(
-                              padding: EdgeInsets.only(right: 2),
+                            Padding(
+                              padding: const EdgeInsets.only(right: 2),
                               child: Text(
                                 '▶',
                                 style: TextStyle(
-                                  fontSize: 8.5,
+                                  fontSize: largeLayout ? 10 : 8.5,
                                   color: AppPalette.gold,
                                   height: 1.0,
                                 ),
@@ -268,7 +284,7 @@ class _OpponentMiniCard extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 10.5,
+                                fontSize: largeLayout ? 13 : 10.5,
                                 fontWeight: FontWeight.w800,
                                 color: isActiveTurn
                                     ? AppPalette.gold
@@ -279,15 +295,15 @@ class _OpponentMiniCard extends StatelessWidget {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 1.5),
+                      SizedBox(height: largeLayout ? 3 : 1.5),
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
                         child: Text(
                           '球${player.tokens.total} 订${player.reserved.length} 进${player.evolved.length}',
                           maxLines: 1,
-                          style: const TextStyle(
-                            fontSize: 8.5,
+                          style: TextStyle(
+                            fontSize: largeLayout ? 10.5 : 8.5,
                             color: AppPalette.textSecondary,
                             height: 1.05,
                           ),
@@ -296,26 +312,28 @@ class _OpponentMiniCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 2),
+                const SizedBox(width: 3),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 4.5, vertical: 2),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: largeLayout ? 7 : 4.5,
+                    vertical: largeLayout ? 3.5 : 2,
+                  ),
                   decoration: BoxDecoration(
                     color: player.points >= winThreshold - 3
                         ? AppPalette.gold.withValues(alpha: 0.24)
                         : AppPalette.bgDeep.withValues(alpha: 0.8),
-                    borderRadius: BorderRadius.circular(5),
+                    borderRadius: BorderRadius.circular(largeLayout ? 6 : 5),
                     border: Border.all(
                       color: player.points >= winThreshold - 3
                           ? AppPalette.gold
                           : AppPalette.borderSubtle,
-                      width: 0.8,
+                      width: 0.9,
                     ),
                   ),
                   child: Text(
                     '${player.points}',
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: largeLayout ? 15.5 : 12.5,
                       fontWeight: FontWeight.w900,
                       color: player.points >= winThreshold - 3
                           ? AppPalette.gold
@@ -330,11 +348,12 @@ class _OpponentMiniCard extends StatelessWidget {
             Row(
               children: [
                 for (var i = 0; i < colorOrder.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 2),
+                  if (i > 0) SizedBox(width: largeLayout ? 3.5 : 2),
                   Expanded(
                     child: _MiniBonusDot(
                       color: colorOrder[i],
                       count: player.bonuses[colorOrder[i]],
+                      height: largeLayout ? 19 : 14,
                     ),
                   ),
                 ],
@@ -350,8 +369,13 @@ class _OpponentMiniCard extends StatelessWidget {
 class _MiniBonusDot extends StatelessWidget {
   final BallColor color;
   final int count;
+  final double height;
 
-  const _MiniBonusDot({required this.color, required this.count});
+  const _MiniBonusDot({
+    required this.color,
+    required this.count,
+    this.height = 14,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -359,11 +383,11 @@ class _MiniBonusDot extends StatelessWidget {
     final active = count > 0;
     return Container(
       width: 17,
-      height: 14,
+      height: height,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: active ? vis.primary : vis.primary.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(3.5),
+        borderRadius: BorderRadius.circular(4),
         border: Border.all(
           color: active ? AppPalette.borderPixel : Colors.white12,
           width: 0.7,
@@ -372,7 +396,7 @@ class _MiniBonusDot extends StatelessWidget {
       child: Text(
         '$count',
         style: TextStyle(
-          fontSize: 9,
+          fontSize: height >= 18 ? 11.5 : 9,
           fontWeight: FontWeight.w800,
           color: active ? vis.onColor : Colors.white38,
           height: 1,

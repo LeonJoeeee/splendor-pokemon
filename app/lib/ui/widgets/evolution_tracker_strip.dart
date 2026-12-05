@@ -10,11 +10,13 @@ import 'pokemon_sprite.dart';
 
 class EvolutionTrackerStrip extends StatelessWidget {
   final List<EvolutionProgressItem> items;
+  final bool expanded;
   final void Function(EvolutionProgressItem item) onTapItem;
 
   const EvolutionTrackerStrip({
     super.key,
     required this.items,
+    this.expanded = false,
     required this.onTapItem,
   });
 
@@ -23,26 +25,30 @@ class EvolutionTrackerStrip extends StatelessWidget {
     if (items.isEmpty) {
       return Container(
         key: const Key('evo_tracker_empty'),
-        height: 24,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+        height: expanded ? 48 : 24,
+        padding: EdgeInsets.symmetric(horizontal: expanded ? 12 : 10),
         decoration: retroPanelDecoration(
           color: AppPalette.surface.withValues(alpha: 0.65),
           borderColor: AppPalette.borderSubtle,
           borderWidth: 1.1,
-          radius: 6,
+          radius: expanded ? 8 : 6,
           hardShadowOffset: 1.5,
         ),
-        child: const Row(
+        child: Row(
           children: [
-            Icon(Icons.auto_awesome, size: 13, color: AppPalette.textSecondary),
-            SizedBox(width: 6),
+            Icon(
+              Icons.auto_awesome,
+              size: expanded ? 16 : 13,
+              color: AppPalette.textSecondary,
+            ),
+            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 '进化追踪 · 暂无可进化宝可梦（满阶与不可进化卡不显示）',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: expanded ? 12 : 10,
                   color: AppPalette.textSecondary,
                 ),
               ),
@@ -56,22 +62,27 @@ class EvolutionTrackerStrip extends StatelessWidget {
 
     return Container(
       key: const Key('evo_tracker_strip'),
-      padding: const EdgeInsets.fromLTRB(7, 4, 7, 4),
+      padding: EdgeInsets.fromLTRB(
+        expanded ? 9 : 7,
+        expanded ? 6 : 4,
+        expanded ? 9 : 7,
+        expanded ? 6 : 4,
+      ),
       decoration: retroPanelDecoration(
         color: AppPalette.bgMid.withValues(alpha: 0.92),
         borderColor: readyCount > 0
             ? AppPalette.cyanEvo
             : AppPalette.borderSubtle,
-        borderWidth: readyCount > 0 ? 1.6 : 1.2,
-        radius: 7,
+        borderWidth: readyCount > 0 ? 1.8 : 1.2,
+        radius: expanded ? 9 : 7,
         glowColor: readyCount > 0 ? AppPalette.cyanEvo : null,
-        hardShadowOffset: 1.8,
+        hardShadowOffset: expanded ? 2.2 : 1.8,
       ),
       child: Row(
         children: [
           // Left vertical compact header pill.
           Container(
-            width: 34,
+            width: expanded ? 44 : 34,
             alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(vertical: 2),
             decoration: BoxDecoration(
@@ -92,7 +103,7 @@ class EvolutionTrackerStrip extends StatelessWidget {
                 Text(
                   '进化',
                   style: TextStyle(
-                    fontSize: 9.5,
+                    fontSize: expanded ? 12 : 9.5,
                     fontWeight: FontWeight.w900,
                     color: readyCount > 0
                         ? AppPalette.cyanEvo
@@ -102,24 +113,25 @@ class EvolutionTrackerStrip extends StatelessWidget {
                 ),
                 Text(
                   '${items.length}只',
-                  style: const TextStyle(
-                    fontSize: 8.5,
+                  style: TextStyle(
+                    fontSize: expanded ? 10.5 : 8.5,
                     color: AppPalette.textSecondary,
-                    height: 1.1,
+                    height: 1.15,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 6),
+          SizedBox(width: expanded ? 8 : 6),
           // Scrollable horizontal Pokédex evolution progress chips.
           Expanded(
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: items.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              separatorBuilder: (_, _) => SizedBox(width: expanded ? 8 : 6),
               itemBuilder: (_, idx) => _EvoChip(
                 item: items[idx],
+                expanded: expanded,
                 onTap: () => onTapItem(items[idx]),
               ),
             ),
@@ -132,9 +144,14 @@ class EvolutionTrackerStrip extends StatelessWidget {
 
 class _EvoChip extends StatelessWidget {
   final EvolutionProgressItem item;
+  final bool expanded;
   final VoidCallback onTap;
 
-  const _EvoChip({required this.item, required this.onTap});
+  const _EvoChip({
+    required this.item,
+    required this.expanded,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -155,13 +172,16 @@ class _EvoChip extends StatelessWidget {
       key: Key('evo_track_${item.ownedCard.id}'),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        padding: EdgeInsets.symmetric(
+          horizontal: expanded ? 10 : 7,
+          vertical: expanded ? 5 : 3,
+        ),
         decoration: BoxDecoration(
           color: bgColor,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(expanded ? 8 : 6),
           border: Border.all(
             color: borderColor,
-            width: isReady ? 1.6 : 1.1,
+            width: isReady ? 1.8 : 1.1,
           ),
         ),
         child: Row(
@@ -171,14 +191,14 @@ class _EvoChip extends StatelessWidget {
               dexId: item.ownedCard.dexId,
               nameZh: item.ownedCard.nameZh,
               accentColor: item.ownedCard.bonus,
-              size: 26,
+              size: expanded ? 36 : 26,
             ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 2),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: expanded ? 4 : 2),
               child: Text(
                 '→',
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: expanded ? 13 : 10,
                   fontWeight: FontWeight.w900,
                   color: AppPalette.gold,
                 ),
@@ -188,9 +208,9 @@ class _EvoChip extends StatelessWidget {
               dexId: item.targetSample.dexId,
               nameZh: item.targetSample.nameZh,
               accentColor: item.targetSample.bonus,
-              size: 28,
+              size: expanded ? 40 : 28,
             ),
-            const SizedBox(width: 5),
+            SizedBox(width: expanded ? 8 : 5),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
@@ -200,19 +220,19 @@ class _EvoChip extends StatelessWidget {
                   children: [
                     Text(
                       item.targetSample.nameZh,
-                      style: const TextStyle(
-                        fontSize: 10.5,
+                      style: TextStyle(
+                        fontSize: expanded ? 13 : 10.5,
                         fontWeight: FontWeight.w800,
                         color: AppPalette.textPrimary,
                         height: 1.05,
                       ),
                     ),
                     if (item.targetSample.points > 0) ...[
-                      const SizedBox(width: 3),
+                      const SizedBox(width: 4),
                       Text(
                         '${item.targetSample.points}分',
-                        style: const TextStyle(
-                          fontSize: 9,
+                        style: TextStyle(
+                          fontSize: expanded ? 11.5 : 9,
                           fontWeight: FontWeight.w900,
                           color: AppPalette.gold,
                           height: 1.05,
@@ -221,21 +241,21 @@ class _EvoChip extends StatelessWidget {
                     ],
                   ],
                 ),
-                const SizedBox(height: 2.5),
+                SizedBox(height: expanded ? 4 : 2.5),
                 if (isReady)
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 0.5,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: expanded ? 6 : 4,
+                      vertical: expanded ? 1.5 : 0.5,
                     ),
                     decoration: BoxDecoration(
                       color: AppPalette.cyanEvo,
-                      borderRadius: BorderRadius.circular(3.5),
+                      borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
                       item.availableOnBoard ? '可免费进化↑(场上)' : '可免费进化↑(预订)',
-                      style: const TextStyle(
-                        fontSize: 8.5,
+                      style: TextStyle(
+                        fontSize: expanded ? 10.5 : 8.5,
                         fontWeight: FontWeight.w900,
                         color: AppPalette.inkDark,
                         height: 1.05,
@@ -246,12 +266,15 @@ class _EvoChip extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      MiniBallIcon.fromColor(item.requiredColor, size: 11),
+                      MiniBallIcon.fromColor(
+                        item.requiredColor,
+                        size: expanded ? 14 : 11,
+                      ),
                       const SizedBox(width: 3),
                       Text(
                         '已满(${item.currentCount}/${item.requiredCount})·待翻出',
-                        style: const TextStyle(
-                          fontSize: 9,
+                        style: TextStyle(
+                          fontSize: expanded ? 11 : 9,
                           fontWeight: FontWeight.w800,
                           color: AppPalette.emerald,
                           height: 1.05,
@@ -265,20 +288,23 @@ class _EvoChip extends StatelessWidget {
                     children: [
                       Text(
                         '差${item.missingCount}张',
-                        style: const TextStyle(
-                          fontSize: 9.5,
+                        style: TextStyle(
+                          fontSize: expanded ? 12 : 9.5,
                           fontWeight: FontWeight.w900,
                           color: AppPalette.gold,
                           height: 1.05,
                         ),
                       ),
-                      const SizedBox(width: 2.5),
-                      MiniBallIcon.fromColor(item.requiredColor, size: 11.5),
-                      const SizedBox(width: 2.5),
+                      const SizedBox(width: 3),
+                      MiniBallIcon.fromColor(
+                        item.requiredColor,
+                        size: expanded ? 14.5 : 11.5,
+                      ),
+                      const SizedBox(width: 3),
                       Text(
                         '${item.currentCount}/${item.requiredCount}',
-                        style: const TextStyle(
-                          fontSize: 8.5,
+                        style: TextStyle(
+                          fontSize: expanded ? 11 : 8.5,
                           color: AppPalette.textSecondary,
                           height: 1.05,
                         ),

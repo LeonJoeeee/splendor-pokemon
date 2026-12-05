@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -17,13 +18,14 @@ import '../engine/engine.dart';
 import '../ui/animations/table_fx_events.dart';
 
 enum BgmTrack {
-  none(null),
-  lobby('audio/bgm_lobby.ogg'),
-  table('audio/bgm_table.ogg'),
-  finalRound('audio/bgm_final_round.ogg');
+  none(null, ''),
+  lobby('audio/bgm_lobby.ogg', '大厅音乐'),
+  table('audio/bgm_table.ogg', '对局音乐'),
+  finalRound('audio/bgm_final_round.ogg', '最终轮音乐');
 
   final String? assetPath;
-  const BgmTrack(this.assetPath);
+  final String labelZh;
+  const BgmTrack(this.assetPath, this.labelZh);
 }
 
 enum SfxCue {
@@ -46,7 +48,11 @@ enum SfxCue {
 /// Abstract audio backend for clean test injection and headless safety.
 abstract class AudioBackend {
   Future<void> configureContext();
-  Future<void> playBgmLoop(String assetPath, double volume);
+  Future<bool> playBgmLoop(
+    String path,
+    double volume, {
+    bool isDeviceFile = false,
+  });
   Future<void> setBgmVolume(double volume);
   Future<void> pauseBgm();
   Future<void> resumeBgm();
@@ -59,7 +65,11 @@ class NoopAudioBackend implements AudioBackend {
   @override
   Future<void> configureContext() async {}
   @override
-  Future<void> playBgmLoop(String assetPath, double volume) async {}
+  Future<bool> playBgmLoop(
+    String path,
+    double volume, {
+    bool isDeviceFile = false,
+  }) async => true;
   @override
   Future<void> setBgmVolume(double volume) async {}
   @override
@@ -114,14 +124,22 @@ class _AudioplayersBackend implements AudioBackend {
   }
 
   @override
-  Future<void> playBgmLoop(String assetPath, double volume) async {
+  Future<bool> playBgmLoop(
+    String path,
+    double volume, {
+    bool isDeviceFile = false,
+  }) async {
     try {
       final p = _bgmPlayer;
-      if (p == null) return;
+      if (p == null) return false;
+      await p.stop();
       await p.setReleaseMode(ReleaseMode.loop);
       await p.setVolume(volume.clamp(0.0, 1.0));
-      await p.play(AssetSource(assetPath));
-    } catch (_) {}
+      await p.play(isDeviceFile ? DeviceFileSource(path) : AssetSource(path));
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
@@ -183,12 +201,19 @@ class GameAudioManager with WidgetsBindingObserver {
 
   static const String _kPrefBgm = 'pref_bgm_enabled';
   static const String _kPrefSfx = 'pref_sfx_enabled';
+  static const String _kPrefCustomBgmPrefix = 'pref_custom_bgm_path_';
+  static const String _kPrefCustomBgmNamePrefix = 'pref_custom_bgm_name_';
+  static const MethodChannel _customBgmChannel =
+      MethodChannel('com.leonjoe.splendor_pokemon/custom_bgm');
 
   static const double normalBgmVolume = 0.36;
   static const double voiceDuckFactor = 0.22;
 
   final ValueNotifier<bool> bgmEnabled = ValueNotifier<bool>(true);
   final ValueNotifier<bool> sfxEnabled = ValueNotifier<bool>(true);
+  final ValueNotifier<Map<BgmTrack, String>> customBgmNames =
+      ValueNotifier<Map<BgmTrack, String>>(const {});
+  final Map<BgmTrack, String> _customBgmPaths = {};
 
   AudioBackend _backend = NoopAudioBackend();
   bool _initialized = false;
@@ -197,6 +222,7 @@ class GameAudioManager with WidgetsBindingObserver {
   bool _voiceCallActive = false;
   BgmTrack _desiredTrack = BgmTrack.none;
   BgmTrack _playingTrack = BgmTrack.none;
+  String? _playingSourceKey;
 
   BgmTrack get currentTrack => _desiredTrack;
   bool get voiceCallActive => _voiceCallActive;
@@ -223,6 +249,20 @@ class GameAudioManager with WidgetsBindingObserver {
         final prefs = await SharedPreferences.getInstance();
         bgmEnabled.value = prefs.getBool(_kPrefBgm) ?? true;
         sfxEnabled.value = prefs.getBool(_kPrefSfx) ?? true;
+        final loadedNames = <BgmTrack, String>{};
+        for (final t in const [
+          BgmTrack.lobby,
+          BgmTrack.table,
+          BgmTrack.finalRound,
+        ]) {
+          final p = prefs.getString('$_kPrefCustomBgmPrefix${t.name}');
+          final n = prefs.getString('$_kPrefCustomBgmNamePrefix${t.name}');
+          if (p != null && p.isNotEmpty && File(p).existsSync()) {
+            _customBgmPaths[t] = p;
+            loadedNames[t] = (n != null && n.isNotEmpty) ? n : '自定义音轨';
+          }
+        }
+        customBgmNames.value = Map.unmodifiable(loadedNames);
       } catch (_) {}
     }
 
@@ -249,9 +289,76 @@ class GameAudioManager with WidgetsBindingObserver {
     _voiceCallActive = false;
     _desiredTrack = BgmTrack.none;
     _playingTrack = BgmTrack.none;
+    _playingSourceKey = null;
+    _customBgmPaths.clear();
+    customBgmNames.value = const {};
     bgmEnabled.value = true;
     sfxEnabled.value = true;
     await _backend.configureContext();
+  }
+
+  /// Opens the native Android SAF audio picker to import a local MP3/OGG/WAV
+  /// for [track] (e.g., classic Pokémon 8-bit themes stored on the user's device).
+  /// Returns the imported file name, or null if cancelled.
+  Future<String?> pickCustomBgm(BgmTrack track) async {
+    if (track == BgmTrack.none) return null;
+    final raw = await _customBgmChannel.invokeMapMethod<String, dynamic>(
+      'pickAudio',
+      {'trackKey': track.name},
+    );
+    if (raw == null) return null;
+    final path = raw['path'] as String?;
+    final name = raw['name'] as String?;
+    if (path == null || path.isEmpty) return null;
+    await setCustomBgmFile(
+      track,
+      path: path,
+      displayName: (name != null && name.isNotEmpty) ? name : '自定义音轨',
+    );
+    return customBgmNames.value[track];
+  }
+
+  Future<void> setCustomBgmFile(
+    BgmTrack track, {
+    required String path,
+    required String displayName,
+  }) async {
+    if (track == BgmTrack.none) return;
+    _customBgmPaths[track] = path;
+    final nextNames = Map<BgmTrack, String>.from(customBgmNames.value)
+      ..[track] = displayName;
+    customBgmNames.value = Map.unmodifiable(nextNames);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('$_kPrefCustomBgmPrefix${track.name}', path);
+      await prefs.setString(
+          '$_kPrefCustomBgmNamePrefix${track.name}', displayName);
+    } catch (_) {}
+    if (_desiredTrack == track) {
+      _playingSourceKey = null;
+      await _syncBgm();
+    }
+  }
+
+  Future<void> clearCustomBgm(BgmTrack track) async {
+    if (track == BgmTrack.none) return;
+    _customBgmPaths.remove(track);
+    final nextNames = Map<BgmTrack, String>.from(customBgmNames.value)
+      ..remove(track);
+    customBgmNames.value = Map.unmodifiable(nextNames);
+    try {
+      await _customBgmChannel
+          .invokeMethod<void>('clearAudio', {'trackKey': track.name});
+    } catch (_) {}
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('$_kPrefCustomBgmPrefix${track.name}');
+      await prefs.remove('$_kPrefCustomBgmNamePrefix${track.name}');
+    } catch (_) {}
+    if (_desiredTrack == track) {
+      _playingSourceKey = null;
+      await _syncBgm();
+    }
   }
 
   Future<void> setBgmEnabled(bool enabled) async {
@@ -289,19 +396,45 @@ class GameAudioManager with WidgetsBindingObserver {
     if (!bgmEnabled.value || _desiredTrack == BgmTrack.none) {
       if (_playingTrack != BgmTrack.none) {
         _playingTrack = BgmTrack.none;
+        _playingSourceKey = null;
         await _backend.stopBgm();
       }
       return;
     }
     if (_appBackgrounded) return;
-    if (_playingTrack == _desiredTrack) {
+    final customPath = _customBgmPaths[_desiredTrack];
+    final useDeviceFile =
+        customPath != null && customPath.isNotEmpty && File(customPath).existsSync();
+    final resolvedPath = useDeviceFile ? customPath : _desiredTrack.assetPath;
+    if (resolvedPath == null) return;
+    final sourceKey = '${useDeviceFile ? "file" : "asset"}:$resolvedPath';
+    if (_playingTrack == _desiredTrack && _playingSourceKey == sourceKey) {
       await _backend.setBgmVolume(effectiveBgmVolume);
       return;
     }
-    final path = _desiredTrack.assetPath;
-    if (path != null) {
+    final ok = await _backend.playBgmLoop(
+      resolvedPath,
+      effectiveBgmVolume,
+      isDeviceFile: useDeviceFile,
+    );
+    if (ok) {
       _playingTrack = _desiredTrack;
-      await _backend.playBgmLoop(path, effectiveBgmVolume);
+      _playingSourceKey = sourceKey;
+      return;
+    }
+    // If a corrupt/unreadable custom device file fails playback, fall back safely
+    // to the built-in 8-bit asset so the slot never goes silent.
+    if (useDeviceFile && _desiredTrack.assetPath != null) {
+      final fallbackPath = _desiredTrack.assetPath!;
+      final fbOk = await _backend.playBgmLoop(
+        fallbackPath,
+        effectiveBgmVolume,
+        isDeviceFile: false,
+      );
+      if (fbOk) {
+        _playingTrack = _desiredTrack;
+        _playingSourceKey = 'asset:$fallbackPath';
+      }
     }
   }
 
