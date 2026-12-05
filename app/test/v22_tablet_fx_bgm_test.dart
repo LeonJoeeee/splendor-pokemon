@@ -324,6 +324,55 @@ void main() {
 
       await tester.pumpAndSettle();
       expect(fxCtrl.activeCountForTest, 0);
+
+      // 4. Disabling TableFxPrefs.fancyEffectsEnabled suppresses classic Catch Snap &
+      //    GBA Evolution Theater while keeping basic tabletop flights & popups active,
+      //    and persists across SharedPreferences reload!
+      SharedPreferences.setMockInitialValues({});
+      await TableFxPrefs.setFancyEnabled(false);
+      addTearDown(() async {
+        TableFxPrefs.resetForTest();
+        await TableFxPrefs.setFancyEnabled(true);
+      });
+      // Verify real persistence round-trip via load()
+      TableFxPrefs.fancyEffectsEnabled.value = true;
+      TableFxPrefs.resetForTest();
+      await TableFxPrefs.load();
+      expect(TableFxPrefs.fancyEffectsEnabled.value, isFalse);
+
+      fxCtrl.emit(
+        [
+          BuyCardFx(
+            actorIndex: 0,
+            actorName: '小智',
+            card: bulba,
+            boardSlot: const BoardSlotRef(PileKey.tier1, 0),
+            refillCard: null,
+            paidTokens: const [PayableToken.red],
+            pointsGained: bulba.points,
+          ),
+          EvolveCardFx(
+            actorIndex: 0,
+            actorName: '小智',
+            fromCard: bulba,
+            toCard: ivysaur,
+            boardSlot: const BoardSlotRef(PileKey.tier2, 0),
+            refillCard: null,
+            vpGain: ivysaur.points - bulba.points,
+          ),
+        ],
+        viewerIndex: 0,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.byKey(const Key('classic_catch_snap')), findsNothing);
+      expect(find.byKey(const Key('classic_evo_theater')), findsNothing);
+      // Basic flying card + paid Pokéball + popup still render!
+      expect(find.text(bulba.nameZh), findsWidgets);
+      expect(find.textContaining('进化!'), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(fxCtrl.activeCountForTest, 0);
       expect(tester.takeException(), isNull);
     });
 

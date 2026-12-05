@@ -386,13 +386,16 @@ class PokeZeroEngine {
     }
   }
 
+  static const int defaultWorlds = 2;
+  static const int defaultSims = 256;
+
   /// Runs fair Multi-World MaxN CRN-PUCT search on the background worker Isolate.
   /// Returns `null` if native engine is not ready or encounters an error.
   Future<PokeZeroDecision?> chooseMoveAsync(
     GameState fairState, {
     required int pubSeed,
-    int numWorlds = 2,
-    int totalSims = 128,
+    int numWorlds = defaultWorlds,
+    int totalSims = defaultSims,
   }) async {
     final port = _workerPort;
     if (!_isReady || port == null) return null;

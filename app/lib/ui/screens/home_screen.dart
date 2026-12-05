@@ -361,12 +361,33 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 ValueListenableBuilder<bool>(
                   valueListenable: TableFxPrefs.animationsEnabled,
-                  builder: (_, animOn, _) => SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('桌面动画特效'),
-                    subtitle: const Text('飞牌、飞球、对手动作气泡、进化光环与翻牌入场'),
-                    value: animOn,
-                    onChanged: (v) => unawaited(TableFxPrefs.setEnabled(v)),
+                  builder: (_, animOn, _) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SwitchListTile(
+                        key: const Key('pref_table_anim_switch'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('桌面基础动画'),
+                        subtitle: const Text('飞牌、飞球、对手动作气泡与翻牌入场'),
+                        value: animOn,
+                        onChanged: (v) => unawaited(TableFxPrefs.setEnabled(v)),
+                      ),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: TableFxPrefs.fancyEffectsEnabled,
+                        builder: (_, fancyOn, _) => SwitchListTile(
+                          key: const Key('pref_fancy_fx_switch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('复杂演出特效'),
+                          subtitle: const Text(
+                            '经典收服摇球三金星、GBA 进化剧场与胜利礼花（可单独关闭）',
+                          ),
+                          value: animOn && fancyOn,
+                          onChanged: animOn
+                              ? (v) => unawaited(TableFxPrefs.setFancyEnabled(v))
+                              : null,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 6),

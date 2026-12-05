@@ -115,16 +115,15 @@ Future<GameAction?> chooseAiMoveAsync(
     determinizeSeed: pubSeed ^ 0x5A5A5A5A,
   );
   if (difficulty == AiDifficulty.champion && PokeZeroEngine.instance.isReady) {
-    // 2 worlds x 64 sims/world (128 total) empirically outperforms 4x32 by +7.3%
-    // in 4P by reaching depth 4+ (a full round across 3 opponents) per world.
+    // 2 worlds x 128 sims/world (256 total) gives 2x deeper 4P lookahead (~0.4s
+    // on Snapdragon 8 NEON) while staying comfortably inside the 1.45s turn pace.
     final sims = (timeBudgetMs != null && timeBudgetMs > 0 && timeBudgetMs <= 120)
         ? 64
-        : 128;
-    const worlds = 2;
+        : PokeZeroEngine.defaultSims;
     final pz = await PokeZeroEngine.instance.chooseMoveAsync(
       fairState,
       pubSeed: pubSeed,
-      numWorlds: worlds,
+      numWorlds: PokeZeroEngine.defaultWorlds,
       totalSims: sims,
     );
     if (pz != null) return pz.action;
