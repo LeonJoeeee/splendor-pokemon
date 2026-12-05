@@ -391,8 +391,8 @@ class PokeZeroEngine {
   Future<PokeZeroDecision?> chooseMoveAsync(
     GameState fairState, {
     required int pubSeed,
-    int numWorlds = 4,
-    int totalSims = 96,
+    int numWorlds = 2,
+    int totalSims = 128,
   }) async {
     final port = _workerPort;
     if (!_isReady || port == null) return null;

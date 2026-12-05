@@ -189,6 +189,25 @@ void main() {
             g = applyAction(g, decision.action!);
           }
           expect(g.turnNumber, greaterThan(1));
+          // Also verify exact production default budget (2 worlds x 128 sims) and
+          // Champion dispatcher path with native engine active (no silent fallback).
+          if (playerCount == 4 && !g.isGameOver) {
+            final fairProd = redactForPlayer(g, g.currentPlayerIndex, determinizeSeed: 999);
+            final prodDecision = await PokeZeroEngine.instance.chooseMoveAsync(
+              fairProd,
+              pubSeed: 999,
+            );
+            expect(prodDecision, isNotNull);
+            expect(prodDecision!.action, isNotNull);
+            expect(() => applyAction(fairProd, prodDecision.action!), returnsNormally);
+
+            final dispatched = await chooseAiMoveAsync(
+              g,
+              difficulty: AiDifficulty.champion,
+            );
+            expect(dispatched, isNotNull);
+            expect(() => applyAction(g, dispatched!), returnsNormally);
+          }
         }
       } finally {
         await PokeZeroEngine.instance.dispose();

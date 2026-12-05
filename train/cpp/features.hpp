@@ -248,6 +248,7 @@ inline void encode_obs(
     out_global[g++] = static_cast<float>(seat_max_evo_vp[r]) / 4.0f;
     out_global[g++] = static_cast<float>(pl.points - max_other) / 18.0f;
     assert(g - base == kSeatBlockStride);
+    (void)base;
   }
 
   // [175]: active seats still remaining after viewer in current round / 3.0 (1)
