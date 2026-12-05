@@ -13,16 +13,6 @@ typedef _NamedAgent = ({
   GameAction? Function(GameState authoritativeState) choose,
 });
 
-int _publicSeed(GameState state) {
-  var h = (state.turnNumber * 0x9E3779B1) ^ (state.currentPlayerIndex * 31);
-  h ^= state.tokenPool.total * 17;
-  for (final p in state.players) {
-    h = ((h * 31) ^ p.points ^ (p.purchased.length << 4) ^ p.tokens.total) &
-        0xFFFFFFFF;
-  }
-  return h & 0xFFFFFFFF;
-}
-
 _NamedAgent _casualAgent() => (
       name: 'Casual',
       choose: (state) => chooseAiMoveSync(state, difficulty: AiDifficulty.casual),
@@ -33,7 +23,7 @@ _NamedAgent _legacyHeuristicAgent() {
   return (
     name: 'Legacy1Ply',
     choose: (state) {
-      final pubSeed = _publicSeed(state);
+      final pubSeed = publicDecisionSeed(state);
       final fair = redactForPlayer(
         state,
         state.currentPlayerIndex,

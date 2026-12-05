@@ -60,6 +60,45 @@ void main() {
       }
     });
 
+    test('publicDecisionSeed varies with visible face-up board yet ignores hidden decks and rngSeed', () {
+      final g1 = createGame(
+        cards: allCards,
+        players: [
+          for (var i = 0; i < 4; i++)
+            PlayerSeed(id: 'p$i', name: 'P$i', isAI: true),
+        ],
+        seed: 1001,
+      );
+      // Hold rngSeed identical while changing only visible face-up board order -> seed must differ.
+      final t1 = g1.decks[PileKey.tier1]!;
+      final swappedFaceUp = List<CardDef?>.of(t1.faceUp);
+      final tmp = swappedFaceUp[0];
+      swappedFaceUp[0] = swappedFaceUp[1];
+      swappedFaceUp[1] = tmp;
+      final g1BoardChanged = g1.copyWith(
+        decks: {
+          ...g1.decks,
+          PileKey.tier1: t1.copyWith(faceUp: swappedFaceUp),
+        },
+      );
+      expect(
+        publicDecisionSeed(g1BoardChanged),
+        isNot(equals(publicDecisionSeed(g1))),
+      );
+
+      // Mutating rngSeed AND reversing all hidden draw piles must NOT alter publicDecisionSeed.
+      final g1HiddenMut = g1.copyWith(
+        rngSeed: g1.rngSeed ^ 0xDEADBEEF,
+        decks: {
+          for (final k in allPiles)
+            k: g1.decks[k]!.copyWith(
+              drawPile: g1.decks[k]!.drawPile.reversed.toList(),
+            ),
+        },
+      );
+      expect(publicDecisionSeed(g1HiddenMut), equals(publicDecisionSeed(g1)));
+    });
+
     test('decodeMobileAction decodes all action kinds accurately', () {
       Int32List tuple(List<int> vals) {
         final a = Int32List(8);

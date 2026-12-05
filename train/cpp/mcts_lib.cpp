@@ -864,6 +864,14 @@ inline uint32_t public_decision_seed(const GameState& st) {
         (static_cast<uint32_t>(p.purchased_len) << 4) ^
         static_cast<uint32_t>(p.tokens_total());
   }
+  // Mix strictly public face-up board cards so opening-turn determinizations
+  // vary across distinct deals without leaking hidden drawPile order.
+  for (int p = 0; p < kNumPiles; ++p) {
+    for (int s = 0; s < kPileSlots[p]; ++s) {
+      int32_t cid = static_cast<int32_t>(st.decks[p].face_up[s]);
+      h = (h * 0x01000193u) ^ static_cast<uint32_t>(cid + 2);
+    }
+  }
   return h;
 }
 

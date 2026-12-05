@@ -7,14 +7,21 @@ import 'pokezero_ffi.dart';
 import 'policy.dart';
 
 /// Derives a public-only deterministic seed so hidden state (rngSeed/drawPile)
-/// has zero effect on AI decisions.
-int _publicDecisionSeed(GameState state, int extraSalt) {
+/// has zero effect on AI decisions while distinct visible boards vary on turn 0.
+int publicDecisionSeed(GameState state, [int extraSalt = 0]) {
   var h = (state.turnNumber * 0x9E3779B1) ^ (state.currentPlayerIndex * 31);
   h ^= state.tokenPool.total * 17;
   h ^= extraSalt;
   for (final p in state.players) {
     h = ((h * 31) ^ p.points ^ (p.purchased.length << 4) ^ p.tokens.total) &
         0xFFFFFFFF;
+  }
+  for (final pile in allPiles) {
+    final fu = state.decks[pile]!.faceUp;
+    for (final card in fu) {
+      final cid = card?.index ?? -1;
+      h = (((h * 0x01000193) & 0xFFFFFFFF) ^ (cid + 2)) & 0xFFFFFFFF;
+    }
   }
   return h & 0xFFFFFFFF;
 }
@@ -83,7 +90,7 @@ GameAction? chooseAiMoveSync(
 }) {
   if (authoritativeState.isGameOver) return null;
   final viewer = authoritativeState.currentPlayerIndex;
-  final pubSeed = _publicDecisionSeed(authoritativeState, seedSalt);
+  final pubSeed = publicDecisionSeed(authoritativeState, seedSalt);
   final fairState = redactForPlayer(
     authoritativeState,
     viewer,
@@ -107,7 +114,7 @@ Future<GameAction?> chooseAiMoveAsync(
 }) async {
   if (authoritativeState.isGameOver) return null;
   final viewer = authoritativeState.currentPlayerIndex;
-  final pubSeed = _publicDecisionSeed(authoritativeState, seedSalt);
+  final pubSeed = publicDecisionSeed(authoritativeState, seedSalt);
   // Redact ONCE before crossing the Isolate boundary so hidden state never leaves host/UI.
   final fairState = redactForPlayer(
     authoritativeState,

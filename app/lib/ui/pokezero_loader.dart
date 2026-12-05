@@ -22,7 +22,7 @@ class PokeZeroFlutterLoader {
     });
   }
 
-  /// Non-blocking startup load from Flutter asset bundle (`assets/models/pokezero_uni_v1.fp16.bin`).
+  /// Non-blocking startup load from Flutter asset bundle (`assets/models/pokezero_uni_v2.fp16.bin`).
   static Future<bool> initFromBundle() {
     _ensureListening();
     if (PokeZeroEngine.instance.isReady) return Future.value(true);
