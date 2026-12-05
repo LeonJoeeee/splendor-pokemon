@@ -13,8 +13,11 @@
 //
 // Guarantees:
 // - Strictly IgnorePointer(ignoring: true): NEVER blocks touch input.
-// - Every AnimationController disposes immediately on completion, clearAll(), and dispose().
-// - Respects both user animation toggle (`TableFxPrefs.animationsEnabled`) and OS Reduce Motion.
+// - Every AnimationController disposes cleanly on completion, clearAll(), and dispose().
+// - Governed by the user's explicit in-app switches (`TableFxPrefs.animationsEnabled` and
+//   `TableFxPrefs.fancyEffectsEnabled`) with `AnimationBehavior.preserve`, so OS-level
+//   window-transition "Remove animations" (e.g. Android/HyperOS tablets) never silently
+//   kills tabletop gameplay feedback when the player wants in-game animations on.
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -172,6 +175,7 @@ class _CardRefillRevealState extends State<CardRefillReveal>
       vsync: this,
       duration: const Duration(milliseconds: 560),
       value: 1.0,
+      animationBehavior: AnimationBehavior.preserve,
     );
   }
 
@@ -263,6 +267,8 @@ class _TableFxOverlayState extends State<TableFxOverlay>
 
   final GlobalKey _overlayKey = GlobalKey();
   final List<_ActiveFxItem> _items = [];
+  final List<AnimationController> _retiring = [];
+  bool _retireScheduled = false;
   int _nextId = 1;
 
   @override
@@ -275,9 +281,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
   void didUpdateWidget(covariant TableFxOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller._onEmit = null;
-      oldWidget.controller._onClear = null;
-      oldWidget.controller._onCaptureAnchors = null;
+      _detachController(oldWidget.controller);
       _attachController(widget.controller);
     }
   }
@@ -288,6 +292,39 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     ctrl._onCaptureAnchors = _captureAnchorsNow;
   }
 
+  void _detachController(TableFxController ctrl) {
+    if (ctrl._onEmit == _handleEvents) ctrl._onEmit = null;
+    if (ctrl._onClear == _clearAll) ctrl._onClear = null;
+    if (ctrl._onCaptureAnchors == _captureAnchorsNow) {
+      ctrl._onCaptureAnchors = null;
+    }
+  }
+
+  void _retireController(AnimationController ctrl) {
+    ctrl.stop(canceled: true);
+    if (!mounted) {
+      ctrl.dispose();
+      return;
+    }
+    _retiring.add(ctrl);
+    if (!_retireScheduled) {
+      _retireScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _retireScheduled = false;
+        _drainRetiring();
+      });
+    }
+  }
+
+  void _drainRetiring() {
+    if (_retiring.isEmpty) return;
+    final batch = List<AnimationController>.of(_retiring);
+    _retiring.clear();
+    for (final c in batch) {
+      c.dispose();
+    }
+  }
+
   void _captureAnchorsNow() {
     final ro = _overlayKey.currentContext?.findRenderObject();
     if (ro is RenderBox && ro.hasSize && ro.attached) {
@@ -296,23 +333,23 @@ class _TableFxOverlayState extends State<TableFxOverlay>
   }
 
   void _clearAll() {
-    for (final item in _items) {
-      item.controller.dispose();
-    }
+    final removed = List<_ActiveFxItem>.of(_items);
     _items.clear();
     widget.controller.activeCountForTest = 0;
+    for (final item in removed) {
+      _retireController(item.controller);
+    }
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    widget.controller._onEmit = null;
-    widget.controller._onClear = null;
-    widget.controller._onCaptureAnchors = null;
+    _detachController(widget.controller);
     for (final item in _items) {
       item.controller.dispose();
     }
     _items.clear();
+    _drainRetiring();
     widget.controller.activeCountForTest = 0;
     super.dispose();
   }
@@ -327,17 +364,21 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     if (slotTag != null) {
       for (var i = _items.length - 1; i >= 0; i--) {
         if (_items[i].slotTag == slotTag) {
-          _items[i].controller.dispose();
-          _items.removeAt(i);
+          final replaced = _items.removeAt(i);
+          _retireController(replaced.controller);
         }
       }
     }
     while (_items.length >= _maxConcurrentFx) {
       final oldest = _items.removeAt(0);
-      oldest.controller.dispose();
+      _retireController(oldest.controller);
     }
     final id = _nextId++;
-    final ctrl = AnimationController(vsync: this, duration: duration);
+    final ctrl = AnimationController(
+      vsync: this,
+      duration: duration,
+      animationBehavior: AnimationBehavior.preserve,
+    );
     final item = _ActiveFxItem(
       id: id,
       slotTag: slotTag,
@@ -353,7 +394,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
         if (idx >= 0) {
           _items.removeAt(idx);
         }
-        ctrl.dispose();
+        _retireController(ctrl);
         widget.controller.activeCountForTest = _items.length;
         if (mounted) setState(() {});
       }
@@ -444,7 +485,6 @@ class _TableFxOverlayState extends State<TableFxOverlay>
   void _handleEvents(List<TableFxEvent> events, int? viewerIndex) {
     if (!mounted) return;
     if (!TableFxPrefs.animationsEnabled.value) return;
-    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
 
     final ro = _overlayKey.currentContext?.findRenderObject();
     final box = (ro is RenderBox && ro.hasSize && ro.attached) ? ro : null;
@@ -1150,7 +1190,9 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     _spawn(
       duration: Duration(milliseconds: highArc ? 920 : 840),
       builder: (_, rawT, overlaySize) {
-        if (rawT < delayFrac) return const SizedBox.shrink();
+        if (rawT < delayFrac) {
+          return const Positioned.fill(child: SizedBox.shrink());
+        }
         final isTablet = isLandscapeTabletLayout(overlaySize);
         final ballSz = isTablet ? 40.0 : 32.0;
 
@@ -1249,40 +1291,42 @@ class _TableFxOverlayState extends State<TableFxOverlay>
           );
         }
 
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            ...trailWidgets,
-            ?landingRipple,
-            if (ballAlpha > 0.02)
-              Positioned(
-                left: pos.dx - ballSz / 2,
-                top: pos.dy - ballSz / 2,
-                child: Opacity(
-                  opacity: ballAlpha.clamp(0.0, 1.0),
-                  child: Transform.scale(
-                    scale: scale,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: vis.light.withValues(alpha: 0.78),
-                            blurRadius: 10,
-                            spreadRadius: 1,
-                          ),
-                        ],
-                      ),
-                      child: PokeBallOrb(
-                        token: token,
-                        size: ballSz,
-                        enabled: true,
+        return Positioned.fill(
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              ...trailWidgets,
+              ?landingRipple,
+              if (ballAlpha > 0.02)
+                Positioned(
+                  left: pos.dx - ballSz / 2,
+                  top: pos.dy - ballSz / 2,
+                  child: Opacity(
+                    opacity: ballAlpha.clamp(0.0, 1.0),
+                    child: Transform.scale(
+                      scale: scale,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: vis.light.withValues(alpha: 0.78),
+                              blurRadius: 10,
+                              spreadRadius: 1,
+                            ),
+                          ],
+                        ),
+                        child: PokeBallOrb(
+                          token: token,
+                          size: ballSz,
+                          enabled: true,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -1901,8 +1945,8 @@ class _TableFxOverlayState extends State<TableFxOverlay>
   @override
   Widget build(BuildContext context) {
     return Positioned.fill(
-      key: _overlayKey,
       child: IgnorePointer(
+        key: _overlayKey,
         ignoring: true,
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -1912,6 +1956,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
               children: [
                 for (final item in _items)
                   AnimatedBuilder(
+                    key: ValueKey(item.id),
                     animation: item.controller,
                     builder: (ctx, _) =>
                         item.builder(ctx, item.controller.value, size),
@@ -2205,6 +2250,7 @@ class _VictoryConfettiOverlayState extends State<VictoryConfettiOverlay>
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2800),
+      animationBehavior: AnimationBehavior.preserve,
     );
     if (widget.enabled) {
       _ctrl.forward();
@@ -2229,8 +2275,7 @@ class _VictoryConfettiOverlayState extends State<VictoryConfettiOverlay>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enabled ||
-        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+    if (!widget.enabled) {
       return const SizedBox.shrink();
     }
     return IgnorePointer(
