@@ -59,9 +59,11 @@ Future<void> showReservedSheet({
                       Expanded(
                         child: BoardCardTile(
                           card: player.reserved[i],
-                          affordable: canAfford(player, player.reserved[i]),
-                          buyStatus:
-                              evaluateCardBuyStatus(player, player.reserved[i]),
+                          affordable: canActNow &&
+                              canAfford(player, player.reserved[i]),
+                          buyStatus: canActNow
+                              ? evaluateCardBuyStatus(player, player.reserved[i])
+                              : CardBuyStatus.unavailable,
                           isEvolutionTarget:
                               evolutionTargetIds.contains(player.reserved[i].id),
                           viewerBonuses: player.bonuses,

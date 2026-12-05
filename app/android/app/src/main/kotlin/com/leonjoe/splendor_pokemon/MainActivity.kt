@@ -18,11 +18,18 @@ class MainActivity : FlutterActivity() {
     private val allowedTracks = setOf(
         "lobby",
         "table",
+        "tableEarly",
+        "tableMid",
         "finalRound",
         "sfx_buyCard",
         "sfx_evolve",
     )
     private val maxAudioBytes = 30L * 1024L * 1024L // 30 MB safety cap
+
+    private fun isOwnedTrackFile(fileName: String, trackKey: String): Boolean {
+        val exactPattern = Regex("^${Regex.escape(trackKey)}(?:_[0-9]+)?\\.")
+        return exactPattern.containsMatchIn(fileName)
+    }
 
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingTrackKey: String? = null
@@ -105,7 +112,7 @@ class MainActivity : FlutterActivity() {
                         if (trackKey in allowedTracks) {
                             val dir = File(filesDir, "custom_bgm")
                             dir.listFiles()?.forEach { f ->
-                                if (f.name.startsWith("${trackKey}_") || f.name.startsWith("${trackKey}.")) {
+                                if (isOwnedTrackFile(f.name, trackKey)) {
                                     f.delete()
                                 }
                             }
@@ -171,24 +178,24 @@ class MainActivity : FlutterActivity() {
                     tmpFile.copyTo(outFile, overwrite = true)
                     tmpFile.delete()
                 }
-                // Remove older custom files for the same track after atomic commit.
-                dir.listFiles()?.forEach { f ->
-                    if ((f.name.startsWith("${trackKey}_") || f.name.startsWith("${trackKey}.")) && f.name != outFile.name) {
-                        f.delete()
-                    }
-                }
+                // Old custom files for this track are pruned by Dart AFTER persisting
+                // the new path so an interrupted import never wipes the previous track.
 
                 runOnUiThread {
                     pendingPickResult = null
                     pendingTrackKey = null
-                    callback.success(mapOf("path" to outFile.absolutePath, "name" to displayName))
+                    if (!isFinishing && !isDestroyed) {
+                        callback.success(mapOf("path" to outFile.absolutePath, "name" to displayName))
+                    }
                 }
             } catch (e: Exception) {
                 tmpFile?.delete()
                 runOnUiThread {
                     pendingPickResult = null
                     pendingTrackKey = null
-                    callback.error("IMPORT_FAILED", e.message ?: "导入失败", null)
+                    if (!isFinishing && !isDestroyed) {
+                        callback.error("IMPORT_FAILED", e.message ?: "导入失败", null)
+                    }
                 }
             }
         }.start()

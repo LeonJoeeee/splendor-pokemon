@@ -112,6 +112,7 @@ class MultiplayerRoomController extends GameSessionController {
         const Duration(milliseconds: 2500),
         (_) => _hostTransport.broadcast(_host!.buildHeartbeatMessage()),
       );
+      _host!.activateRestoredTimers();
       _syncFromLocalHost();
       notifyListeners();
     } else {

@@ -20,6 +20,8 @@ import '../widgets/custom_audio_sheet.dart';
 import '../widgets/evolution_tracker_strip.dart';
 import '../widgets/opponent_bar.dart';
 import '../widgets/player_drawers.dart';
+import '../widgets/pokeball_widget.dart';
+import '../widgets/pokemon_sprite.dart';
 import '../widgets/token_dock.dart';
 
 class GameScreen extends StatefulWidget {
@@ -90,9 +92,7 @@ class _GameScreenState extends State<GameScreen> {
   void _syncTableAudio() {
     unawaited(GameAudioManager.instance.setVoiceCallActive(c.hasMediaControls));
     if (!c.hasActiveGame) return;
-    final desired = GameAudioManager.isClimaxPhase(c.game)
-        ? BgmTrack.finalRound
-        : BgmTrack.table;
+    final desired = GameAudioManager.battleTrackForState(c.game);
     unawaited(GameAudioManager.instance.setBgmTrack(desired));
   }
 
@@ -177,7 +177,7 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Set<String> _evolutionTargetIds(GameState game, PlayerState? viewer) {
-    if (viewer == null) return const {};
+    if (viewer == null || (c.isMyTurn && game.awaitingDiscard)) return const {};
     final ids = <String>{};
     for (final evo in legalEvolutions(game, viewer)) {
       ids.add(evo.toCardId);
@@ -207,6 +207,10 @@ class _GameScreenState extends State<GameScreen> {
               if (c.hapticsEnabled) HapticFeedback.lightImpact();
               c.dispatchAction(ReserveAction.board(card.id));
             },
+      onEvolve: (evo) {
+        if (c.hapticsEnabled) HapticFeedback.mediumImpact();
+        c.dispatchAction(evo);
+      },
     );
   }
 
@@ -250,7 +254,15 @@ class _GameScreenState extends State<GameScreen> {
                   const SizedBox(height: 16),
                   FilledButton.icon(
                     onPressed: canReserve
-                        ? () {
+                        ? () async {
+                            if (game.tokenPool.master <= 0) {
+                              final ok = await confirmReserveWithoutMasterBall(
+                                ctx,
+                                cardLabel: '第 $stage 阶牌库顶（盲订）',
+                              );
+                              if (!ok || !ctx.mounted) return;
+                            }
+                            if (!ctx.mounted) return;
                             Navigator.of(ctx).pop();
                             if (c.hapticsEnabled) HapticFeedback.lightImpact();
                             c.dispatchAction(ReserveAction.deck(stage));
@@ -559,7 +571,6 @@ class _GameScreenState extends State<GameScreen> {
                 builder: (context, screenBox) {
                   final screenSize = screenBox.biggest;
                   final landscapeTablet = isLandscapeTabletLayout(screenSize);
-                  final portraitTablet = isPortraitTabletLayout(screenSize);
 
                   return Stack(
                     children: [
@@ -573,22 +584,13 @@ class _GameScreenState extends State<GameScreen> {
                           canReserve: canReserve,
                         )
                       else
-                        Center(
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth:
-                                  portraitTablet ? 780.0 : double.infinity,
-                            ),
-                            child: _buildPortraitLayout(
-                              context: context,
-                              game: game,
-                              viewer: viewer,
-                              evoTargets: evoTargets,
-                              evoProgress: evoProgress,
-                              canReserve: canReserve,
-                              portraitTablet: portraitTablet,
-                            ),
-                          ),
+                        _buildPhonePortraitLayout(
+                          context: context,
+                          game: game,
+                          viewer: viewer,
+                          evoTargets: evoTargets,
+                          evoProgress: evoProgress,
+                          canReserve: canReserve,
                         ),
 
                       // Non-blocking 60fps/144Hz tabletop animation overlay.
@@ -671,6 +673,7 @@ class _GameScreenState extends State<GameScreen> {
     GameState game,
     PlayerState? viewer, {
     double gap = 6.0,
+    bool suppressBuyHighlight = false,
   }) {
     return Row(
       children: [
@@ -684,12 +687,14 @@ class _GameScreenState extends State<GameScreen> {
                 card: game.decks[PileKey.legendary]!.faceUp.first,
                 deckRemaining: c.deckRemaining(PileKey.legendary),
                 isLegendary: true,
-                affordable: viewer != null &&
+                affordable: !suppressBuyHighlight &&
+                    viewer != null &&
                     game.decks[PileKey.legendary]!.faceUp.first != null &&
                     canAfford(
                       viewer,
                       game.decks[PileKey.legendary]!.faceUp.first!,
                     ),
+                dimmed: suppressBuyHighlight,
                 viewerBonuses: viewer?.bonuses,
                 onTap: () {
                   final card = game.decks[PileKey.legendary]!.faceUp.first;
@@ -710,12 +715,14 @@ class _GameScreenState extends State<GameScreen> {
                 card: game.decks[PileKey.rare]!.faceUp.first,
                 deckRemaining: c.deckRemaining(PileKey.rare),
                 isLegendary: false,
-                affordable: viewer != null &&
+                affordable: !suppressBuyHighlight &&
+                    viewer != null &&
                     game.decks[PileKey.rare]!.faceUp.first != null &&
                     canAfford(
                       viewer,
                       game.decks[PileKey.rare]!.faceUp.first!,
                     ),
+                dimmed: suppressBuyHighlight,
                 viewerBonuses: viewer?.bonuses,
                 onTap: () {
                   final card = game.decks[PileKey.rare]!.faceUp.first;
@@ -729,8 +736,176 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  /// Landscape dual-pane tabletop layout crafted for 13.3" 3:2 (Xiaomi Pad 9 Pro Max)
-  /// and 16:10 Android tablets.
+  void _showAllEvolutionsSheet(
+    PlayerState viewer,
+    List<EvolutionProgressItem> items,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.auto_awesome, color: AppPalette.cyanEvo, size: 18),
+                  const SizedBox(width: 6),
+                  Text(
+                    '全部可进化宝可梦（${items.length}只）',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const Spacer(),
+                  const Text(
+                    '显示进化净增分',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: AppPalette.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.55,
+                ),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (_, idx) {
+                    final item = items[idx];
+                    final target = item.availableTarget;
+                    final net = item.netVpGain;
+                    return InkWell(
+                      onTap: target != null
+                          ? () {
+                              Navigator.of(ctx).pop();
+                              _openCardSheet(
+                                target,
+                                fromReserved: !item.availableOnBoard,
+                              );
+                            }
+                          : null,
+                      borderRadius: BorderRadius.circular(9),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: retroPanelDecoration(
+                          color: item.readyNow
+                              ? const Color(0xFF103E4C)
+                              : AppPalette.surface,
+                          borderColor: item.readyNow
+                              ? AppPalette.cyanEvo
+                              : item.bonusesMet
+                                  ? AppPalette.emerald
+                                  : AppPalette.borderSubtle,
+                          borderWidth: item.readyNow ? 1.6 : 1.1,
+                          radius: 9,
+                          hardShadowOffset: 1.5,
+                        ),
+                        child: Row(
+                          children: [
+                            PokemonSprite(
+                              dexId: item.ownedCard.dexId,
+                              nameZh: item.ownedCard.nameZh,
+                              accentColor: item.ownedCard.bonus,
+                              size: 32,
+                            ),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 5),
+                              child: Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 15,
+                                color: AppPalette.gold,
+                              ),
+                            ),
+                            PokemonSprite(
+                              dexId: item.targetSample.dexId,
+                              nameZh: item.targetSample.nameZh,
+                              accentColor: item.targetSample.bonus,
+                              size: 36,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${item.ownedCard.nameZh} → ${item.targetSample.nameZh}${net > 0 ? " (净+$net分)" : ""}',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w900,
+                                      color: AppPalette.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Row(
+                                    children: [
+                                      MiniBallIcon.fromColor(
+                                        item.requiredColor,
+                                        size: 13,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Expanded(
+                                        child: Text(
+                                          item.readyNow
+                                              ? (item.availableOnBoard
+                                                  ? '已在场上 · 点此查看或进化'
+                                                  : '在预订区 · 点此查看或进化')
+                                              : item.bonusesMet
+                                                  ? '折扣已满 (${item.currentCount}/${item.requiredCount}) · 等待翻出'
+                                                  : '还差 ${item.missingCount} 个折扣 (${item.currentCount}/${item.requiredCount})',
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: item.readyNow
+                                                ? AppPalette.cyanEvo
+                                                : item.bonusesMet
+                                                    ? AppPalette.emerald
+                                                    : AppPalette.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (target != null)
+                              const Icon(
+                                Icons.chevron_right_rounded,
+                                color: AppPalette.cyanEvo,
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// First-Principles Landscape Dual-Pane Tabletop Layout crafted for Android
+  /// tablets (Xiaomi Pad 9 Pro Max 13.3" 3:2, 16:10 tablets, and landscape windows).
+  /// Tablets lock strictly to landscape; portrait-tablet bloat is removed.
   Widget _buildLandscapeTabletLayout({
     required BuildContext context,
     required GameState game,
@@ -739,28 +914,30 @@ class _GameScreenState extends State<GameScreen> {
     required List<EvolutionProgressItem> evoProgress,
     required bool canReserve,
   }) {
+    final suppressBuyHighlight =
+        c.isMyTurn && (game.awaitingEvolve || game.awaitingDiscard);
     return Padding(
       key: const Key('landscape_tablet_layout'),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // LEFT PANE (61%): Large physical-proportion Pokémon card board.
+          // LEFT PANE (58%): Large physical-proportion Pokémon card board.
           Expanded(
-            flex: 61,
+            flex: 58,
             child: LayoutBuilder(
               builder: (context, box) {
                 final availH = box.maxHeight;
                 final availW = box.maxWidth;
-                final deckW = (availW * 0.068).clamp(44.0, 58.0);
+                final deckW = (availW * 0.068).clamp(42.0, 56.0);
                 final cardW = ((availW - deckW - 8.0 - 24.0) / 4.0)
-                    .clamp(92.0, 220.0);
-                final specialH = (availH * 0.135).clamp(76.0, 114.0);
+                    .clamp(88.0, 215.0);
+                final specialH = (availH * 0.132).clamp(74.0, 112.0);
                 final maxRowH = math.max(
-                  100.0,
+                  96.0,
                   (availH - specialH - 28.0) / 3.0,
                 );
-                final idealRowH = (cardW * 1.36).clamp(124.0, 265.0);
+                final idealRowH = (cardW * 1.38).clamp(120.0, 265.0);
                 final rowH = math.min(maxRowH, idealRowH);
 
                 return Column(
@@ -768,7 +945,12 @@ class _GameScreenState extends State<GameScreen> {
                   children: [
                     SizedBox(
                       height: specialH,
-                      child: _buildSpecialCardsRow(game, viewer, gap: 10.0),
+                      child: _buildSpecialCardsRow(
+                        game,
+                        viewer,
+                        gap: 10.0,
+                        suppressBuyHighlight: suppressBuyHighlight,
+                      ),
                     ),
                     for (final stage in const [3, 2, 1])
                       SizedBox(
@@ -780,6 +962,7 @@ class _GameScreenState extends State<GameScreen> {
                               c.deckRemaining(PileKey.fromStage(stage)),
                           viewer: viewer,
                           evoTargets: evoTargets,
+                          suppressBuyHighlight: suppressBuyHighlight,
                           canReserveDeck: canReserve,
                           anchors: _anchors,
                           refillAnimEnabled: _allowRefillAnim &&
@@ -801,20 +984,90 @@ class _GameScreenState extends State<GameScreen> {
 
           const SizedBox(width: 12),
 
-          // RIGHT PANE (39%): Persistent Trainer Command Console.
-          // Upper public half = Turn Ticker + Opponents + Public Supply Bank.
-          // Lower personal half = Evolution Tracker + Inline Reserved Hand + Personal Dock.
+          // RIGHT PANE (42%): First-Principles Trainer Command Console.
+          // Gestalt Grouping:
+          //   [TOP PUBLIC ZONE]    Turn Ticker -> Opponents -> Enlarged Public Ball Bank
+          //   [SUBTLE BREATHING]   Gentle divider separating Public vs. Personal zones
+          //   [BOTTOM PERSONAL]    No-Scroll 2-Row Evo Matrix -> Physical Reserved Cards -> Hero Hand/Discount Dock
           Expanded(
-            flex: 39,
+            flex: 42,
             child: LayoutBuilder(
               builder: (context, rightBox) {
-                final spaciousH = rightBox.maxHeight >= 640.0;
-                final gap = spaciousH ? 8.0 : 5.0;
+                final availH = rightBox.maxHeight;
+                final hasDraftBar = c.draftTakeColors.isNotEmpty;
+                final hasEvolveStrip = c.isMyTurn && game.awaitingEvolve;
+                final hasDiscardBanner = c.isMyTurn && game.awaitingDiscard;
+                final inModalPhase = hasEvolveStrip || hasDiscardBanner;
 
-                return Column(
+                // Dynamic height budgeting guarantees zero clipping even at 1024x680
+                // with active draft bar or modal phase, while reclaiming 3:2 flagship
+                // tablet surplus height directly into physical-proportion Reserved cards
+                // & 56dp supply balls (eliminating any mid-column dead void!).
+                final tallTablet = availH >= 820.0;
+                final standardTablet = availH >= 720.0;
+                final spaciousH = availH >= 660.0;
+                final gap = tallTablet ? 10.0 : (standardTablet ? 8.0 : 5.0);
+
+                // Keep ball names consistent across tablets (>= 640dp) unless a draft bar is open on short screens.
+                final showBallNames =
+                    tallTablet || (spaciousH && !hasDraftBar);
+                // Match phone UX: hide EvolutionTrackerStrip during modal Evolve/Discard
+                // so there are ZERO duplicate cyan evolution zones & ZERO hidden scroll!
+                final showEvoTracker = viewer != null && !inModalPhase;
+                final evoMaxRows =
+                    (tallTablet || (standardTablet && !hasDraftBar)) ? 2 : 1;
+
+                // Estimate fixed zones first, then allocate remaining height into Reserved cards
+                // (up to 194dp on tall 3:2 tablets!) so cards feel physical and the right column
+                // balances seamlessly with the full-height left board!
+                final tickerH = spaciousH ? 38.0 : 34.0;
+                final oppH = spaciousH ? 92.0 : 74.0;
+                final bankH = (showBallNames
+                        ? (tallTablet ? 112.0 : 104.0)
+                        : 84.0) +
+                    (hasDraftBar ? 44.0 : 0.0);
+                final evoCount = evoProgress.length;
+                final actualEvoRows = !showEvoTracker
+                    ? 0
+                    : evoCount == 0
+                        ? 0
+                        : (evoCount >= 4 && evoMaxRows == 2 ? 2 : 1);
+                final evoH = !showEvoTracker
+                    ? 0.0
+                    : actualEvoRows == 0
+                        ? 34.0
+                        : (spaciousH
+                            ? (actualEvoRows == 2 ? 142.0 : 86.0)
+                            : (actualEvoRows == 2 ? 112.0 : 70.0));
+                final dockH = (spaciousH ? 168.0 : 146.0) +
+                    (hasEvolveStrip ? 96.0 : 0.0) +
+                    (hasDiscardBanner ? 50.0 : 0.0);
+                final fixedNonResH = tickerH +
+                    oppH +
+                    bankH +
+                    evoH +
+                    dockH +
+                    gap * (showEvoTracker ? 5 : 4) +
+                    22.0; // divider + reserved panel chrome base
+                final freeForReserved =
+                    viewer == null ? 0.0 : (availH - fixedNonResH - 40.0);
+                final double reservedSlotH = tallTablet
+                    ? freeForReserved.clamp(150.0, 198.0)
+                    : standardTablet
+                        ? freeForReserved.clamp(124.0, 166.0)
+                        : freeForReserved.clamp(100.0, 128.0);
+                final compactReserved = reservedSlotH < 118.0;
+
+                final totalEstH = fixedNonResH +
+                    (viewer == null ? 0.0 : (reservedSlotH + 40.0));
+                final needsScroll = availH < totalEstH;
+
+                final consoleColumn = Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize:
+                      needsScroll ? MainAxisSize.min : MainAxisSize.max,
                   children: [
-                    // 1. Top Turn Ticker + inline quick action icons (Voice/Cam/Rules/Log/Menu).
+                    // 1. Top Turn Ticker + inline quick action icons.
                     Row(
                       children: [
                         Expanded(
@@ -874,7 +1127,7 @@ class _GameScreenState extends State<GameScreen> {
                     ),
                     SizedBox(height: gap),
 
-                    // 2. Spacious 3-Opponent HUD strip (100% width).
+                    // 2. Crisp 3-Opponent HUD strip.
                     OpponentTopBar(
                       controller: c,
                       anchors: _anchors,
@@ -892,61 +1145,87 @@ class _GameScreenState extends State<GameScreen> {
                     ),
                     SizedBox(height: gap),
 
-                    // 3. Public Supply Ball Bank — positioned in the upper public zone,
-                    //    cleanly separated from the player's own bottom resource dock!
+                    // 3. Public Supply Ball Bank (upper public zone).
                     PublicSupplyBank(
                       controller: c,
                       anchors: _anchors,
                       tabletConsoleMode: true,
-                      showBallNames: spaciousH,
+                      showBallNames: showBallNames,
                     ),
-                    SizedBox(height: gap),
 
-                    // 4. Personal Evolution Tracker Strip.
-                    if (viewer != null) ...[
-                      SizedBox(
-                        height: evoProgress.isEmpty
-                            ? (spaciousH ? 40 : 28)
-                            : (spaciousH ? 80 : 60),
-                        child: EvolutionTrackerStrip(
-                          items: evoProgress,
-                          expanded: spaciousH,
-                          onTapItem: (item) {
-                            final target = item.availableTarget;
-                            if (target != null) {
-                              _openCardSheet(
-                                target,
-                                fromReserved: !item.availableOnBoard,
-                              );
-                            } else {
-                              showPlayerInspectorSheet(
-                                context: context,
-                                player: viewer,
-                                isSelf: true,
-                              );
-                            }
-                          },
+                    // Gestalt Zone Boundary: crisp divider between Public Info (top)
+                    // and cohesive Personal Command Deck (bottom) — bounded height, zero huge void!
+                    if (!needsScroll)
+                      Expanded(
+                        child: Center(
+                          child: Container(
+                            height: 1.0,
+                            margin: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  Colors.transparent,
+                                  AppPalette.gold.withValues(alpha: 0.30),
+                                  Colors.transparent,
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
+                      )
+                    else
+                      SizedBox(height: gap + 2),
+
+                    // 4. Personal Command Deck: Evolution Matrix + Reserved Cards + Personal Dock.
+                    if (showEvoTracker) ...[
+                      EvolutionTrackerStrip(
+                        items: evoProgress,
+                        expanded: spaciousH,
+                        maxRows: evoMaxRows,
+                        onTapItem: (item) {
+                          final target = item.availableTarget;
+                          if (target != null) {
+                            _openCardSheet(
+                              target,
+                              fromReserved: !item.availableOnBoard,
+                            );
+                          } else {
+                            _showAllEvolutionsSheet(viewer, evoProgress);
+                          }
+                        },
+                        onTapMore: () =>
+                            _showAllEvolutionsSheet(viewer, evoProgress),
                       ),
                       SizedBox(height: gap),
+                    ],
 
-                      // 5. Inline 3-slot Reserved Hand panel (always visible on tablet!).
-                      Expanded(
+                    if (viewer != null) ...[
+                      // 5. Physical-Proportion 3-Slot Reserved Panel (dimmed during Discard).
+                      Opacity(
+                        opacity: hasDiscardBanner ? 0.60 : 1.0,
                         child: KeyedSubtree(
                           key: _anchors.keyFor('my_reserved_tray'),
                           child: _InlineReservedPanel(
                             player: viewer,
                             evolutionTargetIds: evoTargets,
+                            suppressBuyHighlight: suppressBuyHighlight,
+                            phaseSubtitle: hasDiscardBanner
+                                ? '请先在下方弃回多余手球'
+                                : hasEvolveStrip
+                                    ? '仅可点击青框进化卡'
+                                    : null,
+                            slotHeight: reservedSlotH,
+                            compact: compactReserved,
+                            anchors: _anchors,
                             onTapCard: (card) =>
                                 _openCardSheet(card, fromReserved: true),
                           ),
                         ),
                       ),
                       SizedBox(height: gap),
-                    ] else
-                      const Spacer(),
+                    ],
 
-                    // 6. Redesigned Bottom Personal Trainer Dashboard ("手球" vs "折扣").
+                    // 6. Hero Bottom Personal Trainer Dashboard (Big "手球" + Big "折扣"!).
                     BottomTrainerDock(
                       controller: c,
                       anchors: _anchors,
@@ -977,6 +1256,11 @@ class _GameScreenState extends State<GameScreen> {
                     ),
                   ],
                 );
+
+                if (needsScroll) {
+                  return SingleChildScrollView(child: consoleColumn);
+                }
+                return consoleColumn;
               },
             ),
           ),
@@ -985,25 +1269,30 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  /// Portrait layout (compact phone 360-430dp + proportional portrait tablet up to 780dp).
-  Widget _buildPortraitLayout({
+  /// First-Principles Portrait Layout dedicated exclusively to mobile phones (360-430dp).
+  Widget _buildPhonePortraitLayout({
     required BuildContext context,
     required GameState game,
     required PlayerState? viewer,
     required Set<String> evoTargets,
     required List<EvolutionProgressItem> evoProgress,
     required bool canReserve,
-    required bool portraitTablet,
   }) {
+    final suppressBuyHighlight =
+        c.isMyTurn && (game.awaitingEvolve || game.awaitingDiscard);
+    final hasPhonePhaseStrip = suppressBuyHighlight;
+
     return Column(
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(8, portraitTablet ? 8 : 5, 8, 3),
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 3),
           child: OpponentTopBar(
             controller: c,
             anchors: _anchors,
             videoBuilder: widget.videoBuilder,
-            largeLayout: portraitTablet,
+            // Move utility icons to the Turn Ticker bar below, freeing +37-68dp width for opponent cards!
+            showUtilityColumn: false,
+            largeLayout: false,
             onTapPlayer: (idx) => showPlayerInspectorSheet(
               context: context,
               player: game.players[idx],
@@ -1014,18 +1303,49 @@ class _GameScreenState extends State<GameScreen> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
-          child: _TurnTickerStrip(
-            controller: c,
-            animateTransition:
-                _allowRefillAnim && TableFxPrefs.animationsEnabled.value,
-            large: portraitTablet,
+          padding: const EdgeInsets.fromLTRB(8, 1, 8, 3),
+          child: Row(
+            children: [
+              Expanded(
+                child: _TurnTickerStrip(
+                  controller: c,
+                  animateTransition:
+                      _allowRefillAnim && TableFxPrefs.animationsEnabled.value,
+                  large: false,
+                ),
+              ),
+              const SizedBox(width: 5),
+              if (c.hasMediaControls) ...[
+                _PhoneQuickBtn(
+                  icon: c.localMicMuted ? Icons.mic_off : Icons.mic,
+                  active: !c.localMicMuted,
+                  activeColor: AppPalette.emerald,
+                  tooltip: c.localMicMuted ? '开启麦克风' : '静音',
+                  onTap: c.toggleMic,
+                ),
+                const SizedBox(width: 4),
+                _PhoneQuickBtn(
+                  icon: c.localCameraOn ? Icons.videocam : Icons.videocam_off,
+                  active: c.localCameraOn,
+                  activeColor: AppPalette.cyanEvo,
+                  tooltip: c.localCameraOn ? '关闭摄像头' : '开启摄像头',
+                  onTap: c.toggleCamera,
+                ),
+                const SizedBox(width: 4),
+              ],
+              _PhoneQuickBtn(
+                icon: Icons.menu_rounded,
+                active: false,
+                activeColor: AppPalette.gold,
+                tooltip: '菜单与规则',
+                onTap: _openGameMenu,
+              ),
+            ],
           ),
         ),
-        // Public Supply Ball Bank placed ABOVE the card grid so players never
-        // confuse the shared ball pool with their own personal bottom ball dock.
+        // Public Supply Ball Bank placed cleanly ABOVE the card market.
         Padding(
-          padding: EdgeInsets.fromLTRB(8, 0, 8, portraitTablet ? 6 : 4),
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
           child: PublicSupplyBank(
             controller: c,
             anchors: _anchors,
@@ -1040,29 +1360,34 @@ class _GameScreenState extends State<GameScreen> {
                 final availH = box.maxHeight;
                 final availW = box.maxWidth;
                 final hasEvoItems = evoProgress.isNotEmpty;
-                final deckW = portraitTablet ? 44.0 : 28.0;
-                final cardGap = portraitTablet ? 7.0 : 4.0;
-                final specialH = portraitTablet
-                    ? (availH * 0.115).clamp(72.0, 96.0)
-                    : (availH * 0.132).clamp(54.0, 68.0);
-                // On very short viewports (e.g. 360x640 during free evolution / discard),
-                // temporarily yield EvolutionTrackerStrip so the 3 card rows never overflow.
-                final trackerH = (availH < 340 && !portraitTablet)
-                    ? 0.0
-                    : hasEvoItems
-                        ? (portraitTablet
-                            ? (availH * 0.11).clamp(72.0, 88.0)
-                            : (availH * 0.135).clamp(52.0, 72.0))
-                        : (availH >= 380 ? (portraitTablet ? 36.0 : 24.0) : 0.0);
-                final gapTotal = trackerH > 0 ? 22.0 : 16.0;
+                const deckW = 33.0;
+                const cardGap = 4.0;
+                final specialH = (availH * 0.135).clamp(58.0, 70.0);
+
+                // Compute exact adaptive row count for no-scroll Phone Evolution Matrix.
+                // Automatically hide the tracker during modal Evolve/Discard phases so
+                // there is ZERO duplicate evolution card and +70dp taller board cards!
+                final int evoRows;
+                final double estTrackerH;
+                if (hasPhonePhaseStrip || availH < 340 || viewer == null) {
+                  evoRows = 0;
+                  estTrackerH = 0.0;
+                } else if (!hasEvoItems) {
+                  evoRows = availH >= 390 ? 1 : 0;
+                  estTrackerH = evoRows > 0 ? 26.0 : 0.0;
+                } else {
+                  final wantsTwoRows = evoProgress.length >= 4 && availH >= 500;
+                  evoRows = wantsTwoRows ? 2 : 1;
+                  estTrackerH = wantsTwoRows ? 116.0 : 76.0;
+                }
+
+                final gapTotal = estTrackerH > 0 ? 19.0 : 14.0;
                 final cardW = ((availW - deckW - 5.0 - cardGap * 3) / 4.0)
-                    .clamp(56.0, 185.0);
-                final idealRowH = portraitTablet
-                    ? (cardW * 1.40).clamp(130.0, 224.0)
-                    : (cardW * 1.48).clamp(88.0, 144.0);
+                    .clamp(56.0, 120.0);
+                final idealRowH = (cardW * 1.46).clamp(84.0, 142.0);
                 final maxRowH = math.max(
                   48.0,
-                  (availH - specialH - trackerH - gapTotal) / 3.0,
+                  (availH - specialH - estTrackerH - gapTotal) / 3.0,
                 );
                 final rowH = math.min(maxRowH, idealRowH);
 
@@ -1077,10 +1402,11 @@ class _GameScreenState extends State<GameScreen> {
                             child: _buildSpecialCardsRow(
                               game,
                               viewer,
-                              gap: portraitTablet ? 8.0 : 6.0,
+                              gap: 6.0,
+                              suppressBuyHighlight: suppressBuyHighlight,
                             ),
                           ),
-                          const SizedBox(height: 5),
+                          const SizedBox(height: 4),
                           for (final stage in const [3, 2, 1]) ...[
                             SizedBox(
                               height: rowH,
@@ -1091,6 +1417,7 @@ class _GameScreenState extends State<GameScreen> {
                                     c.deckRemaining(PileKey.fromStage(stage)),
                                 viewer: viewer,
                                 evoTargets: evoTargets,
+                                suppressBuyHighlight: suppressBuyHighlight,
                                 canReserveDeck: canReserve,
                                 anchors: _anchors,
                                 refillAnimEnabled: _allowRefillAnim &&
@@ -1104,35 +1431,30 @@ class _GameScreenState extends State<GameScreen> {
                                 ),
                               ),
                             ),
-                            if (stage != 1)
-                              SizedBox(height: portraitTablet ? 6.0 : 4.5),
+                            if (stage != 1) const SizedBox(height: 4.0),
                           ],
                         ],
                       ),
                     ),
-                    if (trackerH > 0 && viewer != null) ...[
-                      const SizedBox(height: 5),
-                      SizedBox(
-                        height: trackerH,
-                        child: EvolutionTrackerStrip(
-                          items: evoProgress,
-                          expanded: portraitTablet,
-                          onTapItem: (item) {
-                            final target = item.availableTarget;
-                            if (target != null) {
-                              _openCardSheet(
-                                target,
-                                fromReserved: !item.availableOnBoard,
-                              );
-                            } else {
-                              showPlayerInspectorSheet(
-                                context: context,
-                                player: viewer,
-                                isSelf: true,
-                              );
-                            }
-                          },
-                        ),
+                    if (evoRows > 0 && viewer != null) ...[
+                      const SizedBox(height: 4),
+                      EvolutionTrackerStrip(
+                        items: evoProgress,
+                        expanded: false,
+                        maxRows: evoRows,
+                        onTapItem: (item) {
+                          final target = item.availableTarget;
+                          if (target != null) {
+                            _openCardSheet(
+                              target,
+                              fromReserved: !item.availableOnBoard,
+                            );
+                          } else {
+                            _showAllEvolutionsSheet(viewer, evoProgress);
+                          }
+                        },
+                        onTapMore: () =>
+                            _showAllEvolutionsSheet(viewer, evoProgress),
                       ),
                     ],
                   ],
@@ -1141,11 +1463,11 @@ class _GameScreenState extends State<GameScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 5),
+        const SizedBox(height: 4),
         BottomTrainerDock(
           controller: c,
           anchors: _anchors,
-          tabletConsoleMode: portraitTablet,
+          tabletConsoleMode: false,
           localVideoPreview: widget.localVideoPreview,
           onOpenReserved: () {
             if (viewer == null) return;
@@ -1189,51 +1511,71 @@ class _TurnTickerStrip extends StatelessWidget {
     final game = controller.game;
     final current = game.currentPlayer;
     final isFinalRound = game.endTriggeredByPlayerIndex != null;
-    final turnLabel = controller.isMyTurn
-        ? (game.awaitingDiscard
+    final myTurn = controller.isMyTurn;
+    final inEvolve = myTurn && game.awaitingEvolve;
+    final inDiscard = myTurn && game.awaitingDiscard;
+    final turnLabel = myTurn
+        ? (inDiscard
             ? '请弃球至 10 颗'
-            : game.awaitingEvolve
+            : inEvolve
                 ? '可免费进化！'
                 : '轮到你了')
         : '${current.name} 思考中…';
+
+    final Color bgColor;
+    final Color borderColor;
+    final Color dotColor;
+    final Color labelColor;
+    if (isFinalRound) {
+      bgColor = const Color(0xFF4A1B12);
+      borderColor = Colors.deepOrangeAccent;
+      dotColor = Colors.deepOrangeAccent;
+      labelColor = const Color(0xFFFFD8A8);
+    } else if (inEvolve) {
+      bgColor = const Color(0xFF0E3440);
+      borderColor = AppPalette.cyanEvo;
+      dotColor = AppPalette.cyanEvo;
+      labelColor = AppPalette.cyanEvo;
+    } else if (inDiscard) {
+      bgColor = const Color(0xFF3E290D);
+      borderColor = Colors.orangeAccent;
+      dotColor = Colors.orangeAccent;
+      labelColor = const Color(0xFFFFDE8A);
+    } else if (myTurn) {
+      bgColor = const Color(0xFF283A1C);
+      borderColor = AppPalette.gold;
+      dotColor = AppPalette.emerald;
+      labelColor = AppPalette.gold;
+    } else {
+      bgColor = AppPalette.surface.withValues(alpha: 0.85);
+      borderColor = AppPalette.borderSubtle;
+      dotColor = AppPalette.gold;
+      labelColor = Colors.white;
+    }
 
     return AnimatedContainer(
       duration: animateTransition
           ? const Duration(milliseconds: 260)
           : Duration.zero,
       curve: Curves.easeOutCubic,
-      height: large ? 34 : 24,
+      height: large ? 38 : 30,
       padding: EdgeInsets.symmetric(horizontal: large ? 12 : 10),
       decoration: retroPanelDecoration(
-        color: isFinalRound
-            ? const Color(0xFF4A1B12)
-            : controller.isMyTurn
-                ? const Color(0xFF283A1C)
-                : AppPalette.surface.withValues(alpha: 0.85),
-        borderColor: isFinalRound
-            ? Colors.deepOrangeAccent
-            : controller.isMyTurn
-                ? AppPalette.gold
-                : AppPalette.borderSubtle,
-        borderWidth: (controller.isMyTurn || isFinalRound) ? 1.5 : 1.1,
-        radius: large ? 8 : 6,
-        glowColor: isFinalRound
-            ? Colors.deepOrangeAccent
-            : controller.isMyTurn
-                ? AppPalette.gold
-                : null,
+        color: bgColor,
+        borderColor: borderColor,
+        borderWidth: (myTurn || isFinalRound) ? 1.6 : 1.1,
+        radius: large ? 8 : 7,
+        glowColor: (myTurn || isFinalRound) ? borderColor : null,
         hardShadowOffset: 1.5,
       ),
       child: Row(
         children: [
           Container(
-            width: large ? 9 : 7,
-            height: large ? 9 : 7,
+            width: large ? 9 : 7.5,
+            height: large ? 9 : 7.5,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: controller.isMyTurn
-                  ? AppPalette.emerald
-                  : AppPalette.gold,
+              color: dotColor,
             ),
           ),
           const SizedBox(width: 6),
@@ -1244,9 +1586,9 @@ class _TurnTickerStrip extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: large ? 13.5 : 11,
-                fontWeight: FontWeight.w800,
-                color: controller.isMyTurn ? AppPalette.gold : Colors.white,
+                fontSize: large ? 13.5 : 11.5,
+                fontWeight: FontWeight.w900,
+                color: labelColor,
               ),
             ),
           ),
@@ -1313,8 +1655,8 @@ class _TabletQuickBtn extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: Container(
-          width: 34,
-          height: 34,
+          width: 38,
+          height: 38,
           decoration: retroPanelDecoration(
             color: active
                 ? activeColor.withValues(alpha: 0.22)
@@ -1326,7 +1668,7 @@ class _TabletQuickBtn extends StatelessWidget {
           ),
           child: Icon(
             icon,
-            size: 18,
+            size: 19,
             color: active ? activeColor : AppPalette.textSecondary,
           ),
         ),
@@ -1335,27 +1677,88 @@ class _TabletQuickBtn extends StatelessWidget {
   }
 }
 
-/// Persistent 3-slot Reserved Hand panel displayed directly inside the landscape
-/// tablet right console so players see and tap their reserved Pokémon at a glance.
+class _PhoneQuickBtn extends StatelessWidget {
+  final IconData icon;
+  final bool active;
+  final Color activeColor;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _PhoneQuickBtn({
+    required this.icon,
+    required this.active,
+    required this.activeColor,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(7),
+        child: Container(
+          width: 32,
+          height: 30,
+          decoration: retroPanelDecoration(
+            color: active
+                ? activeColor.withValues(alpha: 0.22)
+                : AppPalette.surface,
+            borderColor: active ? activeColor : AppPalette.borderSubtle,
+            borderWidth: active ? 1.5 : 1.2,
+            radius: 7,
+            hardShadowOffset: 1.5,
+          ),
+          child: Icon(
+            icon,
+            size: 17,
+            color: active ? activeColor : AppPalette.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// First-Principles Physical-Proportion 3-Slot Reserved Panel for Landscape Tablets.
+/// Matches the main board's exact card grammar (colored top band, descending color-coded
+/// cost column on the left, large centered sprite on the right, inline "暗订" badge in the
+/// header so it NEVER covers Pokémon faces!).
 class _InlineReservedPanel extends StatelessWidget {
   final PlayerState player;
   final Set<String> evolutionTargetIds;
+  final bool suppressBuyHighlight;
+  final String? phaseSubtitle;
+  final double slotHeight;
+  final bool compact;
+  final TableAnchorRegistry anchors;
   final void Function(CardDef card) onTapCard;
 
   const _InlineReservedPanel({
     required this.player,
     required this.evolutionTargetIds,
+    this.suppressBuyHighlight = false,
+    this.phaseSubtitle,
+    this.slotHeight = 140.0,
+    this.compact = false,
+    required this.anchors,
     required this.onTapCard,
   });
 
   @override
   Widget build(BuildContext context) {
     final hasReady = player.reserved.any(
-      (c) => canAfford(player, c) || evolutionTargetIds.contains(c.id),
+      (c) =>
+          evolutionTargetIds.contains(c.id) ||
+          (!suppressBuyHighlight && canAfford(player, c)),
     );
+    final slotH = slotHeight;
+
     return Container(
       key: const Key('inline_reserved_panel'),
-      padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
+      padding: EdgeInsets.fromLTRB(9, compact ? 5 : 7, 9, compact ? 6 : 8),
       decoration: retroPanelDecoration(
         color: AppPalette.bgMid.withValues(alpha: 0.90),
         borderColor: hasReady
@@ -1363,23 +1766,24 @@ class _InlineReservedPanel extends StatelessWidget {
             : AppPalette.borderSubtle,
         borderWidth: hasReady ? 1.5 : 1.2,
         radius: 9,
-        hardShadowOffset: 2.0,
+        hardShadowOffset: 1.8,
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
               const Icon(
                 Icons.bookmark_rounded,
-                size: 16,
+                size: 14,
                 color: AppPalette.legendaryAccent,
               ),
               const SizedBox(width: 5),
               Text(
                 '我的预订区（${player.reserved.length}/$maxReserved）',
                 style: const TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w900,
                   color: AppPalette.textPrimary,
                 ),
@@ -1387,135 +1791,488 @@ class _InlineReservedPanel extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  player.reserved.isEmpty ? '点选普通卡或牌库预订 +1大师球' : '点卡即可捕捉',
+                  phaseSubtitle ??
+                      (player.reserved.isEmpty
+                          ? '预订普通卡/牌库 +1大师球'
+                          : '点卡即可捕捉或进化'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.end,
                   style: const TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 10,
                     color: AppPalette.textSecondary,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final slotW = ((box.maxWidth - 16) / 3.0).clamp(56.0, 172.0);
-                final cardH = math.max(
-                  0.0,
-                  math.min(box.maxHeight, slotW * 1.48),
-                );
-                return Center(
-                  child: SizedBox(
-                    height: cardH,
-                    child: Row(
-                      children: [
-                        for (var i = 0; i < maxReserved; i++) ...[
-                          if (i > 0) const SizedBox(width: 8),
-                          Expanded(
-                            child: i < player.reserved.length
-                                ? Stack(
-                                    fit: StackFit.expand,
+          SizedBox(height: compact ? 4 : 6),
+          SizedBox(
+            height: slotH,
+            child: Row(
+              children: [
+                for (var i = 0; i < maxReserved; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  Expanded(
+                    child: i < player.reserved.length
+                        ? KeyedSubtree(
+                            key: anchors.keyFor(
+                                'my_reserved_card_${player.reserved[i].id}'),
+                            child: _CompactReservedCardTile(
+                              key: Key('inline_res_${player.reserved[i].id}'),
+                              card: player.reserved[i],
+                              player: player,
+                              isBlind: player.blindReservedIds
+                                  .contains(player.reserved[i].id),
+                              isEvolutionTarget: evolutionTargetIds
+                                  .contains(player.reserved[i].id),
+                              suppressBuyHighlight: suppressBuyHighlight,
+                              compact: compact,
+                              onTap: () => onTapCard(player.reserved[i]),
+                            ),
+                          )
+                        : Container(
+                            decoration: BoxDecoration(
+                              color: AppPalette.surface.withValues(alpha: 0.35),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: AppPalette.borderSubtle
+                                    .withValues(alpha: 0.65),
+                                width: 1.0,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.bookmark_border_rounded,
+                                  size: 16,
+                                  color: Colors.white.withValues(alpha: 0.24),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '空位 ${i + 1}',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: Colors.white.withValues(alpha: 0.34),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Physical-proportion mini Pokémon card tile for the tablet inline reserved panel:
+/// - Top colored header: VP (high-contrast onColor) + Name + inline "暗订" badge + Bonus ball
+/// - Body: Left descending color-tinted cost column (100% matching BoardCardTile!) + Right centered sprite
+/// - Bottom micro-strip: evolution route + status tag
+class _CompactReservedCardTile extends StatelessWidget {
+  final CardDef card;
+  final PlayerState player;
+  final bool isBlind;
+  final bool isEvolutionTarget;
+  final bool suppressBuyHighlight;
+  final bool compact;
+  final VoidCallback onTap;
+
+  const _CompactReservedCardTile({
+    super.key,
+    required this.card,
+    required this.player,
+    required this.isBlind,
+    required this.isEvolutionTarget,
+    this.suppressBuyHighlight = false,
+    required this.compact,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bonusVis = visualOfColor(card.bonus);
+    final rawStatus = evaluateCardBuyStatus(player, card);
+    final status =
+        suppressBuyHighlight ? CardBuyStatus.unavailable : rawStatus;
+    final evoReq = primaryEvolveRequirement(card);
+    final evoTarget = speciesRepresentative(card.evolvesToSpeciesId);
+
+    final Color borderColor;
+    final double borderW;
+    String? badgeLabel;
+    Color? badgeBg;
+    Color badgeFg = AppPalette.inkDark;
+    if (isEvolutionTarget) {
+      borderColor = AppPalette.cyanEvo;
+      borderW = 2.1;
+      badgeLabel = '进化↑';
+      badgeBg = AppPalette.cyanEvo;
+    } else if (status == CardBuyStatus.direct) {
+      borderColor = AppPalette.emerald;
+      borderW = 1.9;
+      badgeLabel = '可捕';
+      badgeBg = AppPalette.emerald;
+    } else if (status == CardBuyStatus.viaMaster) {
+      borderColor = AppPalette.gold;
+      borderW = 1.8;
+      badgeLabel = '大师';
+      badgeBg = AppPalette.gold;
+    } else {
+      borderColor = bonusVis.primary.withValues(alpha: 0.65);
+      borderW = 1.2;
+    }
+
+    // Match main board cost order: descending by amount!
+    final costs = <(PayableToken, int, bool)>[];
+    for (final t in payableOrder) {
+      final raw = card.cost[t];
+      if (raw <= 0) continue;
+      final disc = t == PayableToken.master
+          ? 0
+          : player.bonuses[t.asBallColor!];
+      final rem = math.max(0, raw - disc);
+      costs.add((t, raw, rem == 0));
+    }
+    costs.sort((a, b) => b.$2.compareTo(a.$2));
+
+    final headerFg = bonusVis.onColor;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [AppPalette.cardFace, bonusVis.cardTint],
+          ),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: borderColor, width: borderW),
+          boxShadow: [
+            const BoxShadow(
+              color: Color(0x88050C09),
+              offset: Offset(0, 2),
+              blurRadius: 0,
+            ),
+            if (isEvolutionTarget || status != CardBuyStatus.unavailable)
+              BoxShadow(
+                color: borderColor.withValues(alpha: 0.34),
+                blurRadius: 6,
+              ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Colored header bar: VP + Name + inline "暗订" pill + Bonus Pokéball.
+            Container(
+              height: compact ? 22 : 25,
+              padding: const EdgeInsets.symmetric(horizontal: 5),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [bonusVis.light, bonusVis.primary],
+                ),
+                border: const Border(
+                  bottom: BorderSide(color: Color(0x8819221F), width: 0.9),
+                ),
+              ),
+              child: Row(
+                children: [
+                  if (card.points > 0) ...[
+                    Text(
+                      '${card.points}',
+                      style: TextStyle(
+                        fontSize: compact ? 13.5 : 15.5,
+                        fontWeight: FontWeight.w900,
+                        color: headerFg,
+                        height: 1.0,
+                        shadows: headerFg == Colors.white
+                            ? const [
+                                Shadow(
+                                  color: AppPalette.inkDark,
+                                  offset: Offset(1, 1),
+                                ),
+                              ]
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Expanded(
+                    child: Text(
+                      card.nameZh,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: compact ? 10.5 : 12,
+                        fontWeight: FontWeight.w900,
+                        color: headerFg,
+                        height: 1.05,
+                      ),
+                    ),
+                  ),
+                  if (isBlind) ...[
+                    const SizedBox(width: 3),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xF02B174A),
+                        borderRadius: BorderRadius.circular(3.5),
+                        border: Border.all(
+                          color: AppPalette.legendaryAccent,
+                          width: 0.85,
+                        ),
+                      ),
+                      child: const Text(
+                        '暗订',
+                        style: TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w900,
+                          color: AppPalette.cardFace,
+                          height: 1.0,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 3),
+                  MiniBallIcon.fromColor(
+                    card.bonus,
+                    size: compact ? 13.5 : 16,
+                    withHalo: true,
+                  ),
+                ],
+              ),
+            ),
+
+            // Body: Left descending colored cost column + Right centered artwork (matches BoardCardTile!).
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, bodyBox) {
+                  final hasFooter =
+                      (evoReq != null && evoTarget != null) || badgeLabel != null;
+                  final footerH = hasFooter ? (compact ? 17.0 : 20.0) : 0.0;
+                  final artAreaH = math.max(30.0, bodyBox.maxHeight - footerH);
+                  final spriteSz = math
+                      .min(artAreaH * 0.86, bodyBox.maxWidth * 0.56)
+                      .clamp(38.0, 74.0);
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            5,
+                            compact ? 2 : 4,
+                            5,
+                            compact ? 1 : 2,
+                          ),
+                          child: Row(
+                            children: [
+                              // Left: Descending color-tinted cost column matching BoardCardTile!
+                              Align(
+                                alignment: Alignment.bottomLeft,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.bottomLeft,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      BoardCardTile(
-                                        key: Key(
-                                            'inline_res_${player.reserved[i].id}'),
-                                        card: player.reserved[i],
-                                        affordable: canAfford(
-                                            player, player.reserved[i]),
-                                        buyStatus: evaluateCardBuyStatus(
-                                          player,
-                                          player.reserved[i],
-                                        ),
-                                        isEvolutionTarget: evolutionTargetIds
-                                            .contains(player.reserved[i].id),
-                                        viewerBonuses: player.bonuses,
-                                        onTap: () =>
-                                            onTapCard(player.reserved[i]),
-                                      ),
-                                      if (player.blindReservedIds
-                                          .contains(player.reserved[i].id))
-                                        Positioned(
-                                          left: 4,
-                                          top: 24,
-                                          child: IgnorePointer(
-                                            child: Container(
+                                      for (var i = 0; i < costs.length; i++) ...[
+                                        if (i > 0)
+                                          SizedBox(height: compact ? 2 : 3),
+                                        Builder(
+                                          builder: (_) {
+                                            final (tok, raw, covered) = costs[i];
+                                            final tVis = visualOfToken(tok);
+                                            return Container(
                                               padding:
                                                   const EdgeInsets.symmetric(
-                                                horizontal: 4,
-                                                vertical: 1.5,
+                                                horizontal: 4.5,
+                                                vertical: 1.8,
                                               ),
                                               decoration: BoxDecoration(
-                                                color: const Color(0xE6311D52),
+                                                color: covered
+                                                    ? const Color(0xFFDCFCE7)
+                                                    : Color.alphaBlend(
+                                                        tVis.primary.withValues(
+                                                            alpha: 0.18),
+                                                        Colors.white,
+                                                      ),
                                                 borderRadius:
-                                                    BorderRadius.circular(4),
+                                                    BorderRadius.circular(4.5),
                                                 border: Border.all(
-                                                  color:
-                                                      AppPalette.legendaryAccent,
+                                                  color: covered
+                                                      ? AppPalette.emerald
+                                                      : tVis.primary.withValues(
+                                                          alpha: 0.72),
                                                   width: 0.9,
                                                 ),
                                               ),
-                                              child: const Text(
-                                                '暗订',
-                                                style: TextStyle(
-                                                  fontSize: 8.5,
-                                                  fontWeight: FontWeight.w900,
-                                                  color: AppPalette.cardFace,
-                                                  height: 1.0,
-                                                ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  MiniBallIcon(
+                                                    token: tok,
+                                                    size: compact ? 11.5 : 13.5,
+                                                  ),
+                                                  const SizedBox(width: 3),
+                                                  Text(
+                                                    '$raw',
+                                                    style: TextStyle(
+                                                      fontSize:
+                                                          compact ? 10.5 : 12,
+                                                      fontWeight:
+                                                          FontWeight.w900,
+                                                      color: covered
+                                                          ? const Color(
+                                                              0xFF15803D)
+                                                          : AppPalette.inkDark,
+                                                      height: 1.0,
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
-                                            ),
+                                            );
+                                          },
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              // Right: Big centered Pokémon sprite with subtle circular emblem.
+                              Expanded(
+                                child: Center(
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      Container(
+                                        width: spriteSz * 0.90,
+                                        height: spriteSz * 0.90,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: bonusVis.primary
+                                              .withValues(alpha: 0.11),
+                                        ),
+                                      ),
+                                      PokemonSprite(
+                                        dexId: card.dexId,
+                                        nameZh: card.nameZh,
+                                        accentColor: card.bonus,
+                                        size: spriteSz,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // Bottom micro-strip: evolution route + action badge (never overlapping sprite!).
+                      if (hasFooter)
+                        Container(
+                          height: footerH,
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          decoration: BoxDecoration(
+                            color: AppPalette.cardFace.withValues(alpha: 0.88),
+                            border: Border(
+                              top: BorderSide(
+                                color: bonusVis.primary.withValues(alpha: 0.25),
+                                width: 0.7,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              if (evoReq != null && evoTarget != null)
+                                Expanded(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          '${evoReq.$2}',
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w900,
+                                            color: AppPalette.inkDark,
                                           ),
                                         ),
-                                    ],
-                                  )
-                                : Container(
-                                    decoration: BoxDecoration(
-                                      color: AppPalette.surface
-                                          .withValues(alpha: 0.35),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(
-                                        color: AppPalette.borderSubtle
-                                            .withValues(alpha: 0.7),
-                                        width: 1.1,
-                                      ),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          Icons.bookmark_border_rounded,
-                                          size: 20,
-                                          color: Colors.white
-                                              .withValues(alpha: 0.22),
+                                        const SizedBox(width: 1.5),
+                                        MiniBallIcon.fromColor(
+                                          evoReq.$1,
+                                          size: 11,
                                         ),
-                                        const SizedBox(height: 3),
                                         Text(
-                                          '空位 ${i + 1}',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: Colors.white
-                                                .withValues(alpha: 0.32),
+                                          '→${evoTarget.nameZh}',
+                                          style: const TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: AppPalette.inkDark,
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
+                                )
+                              else
+                                const Spacer(),
+                              if (badgeLabel != null) ...[
+                                const SizedBox(width: 3),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4.5,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: badgeBg,
+                                    borderRadius: BorderRadius.circular(3.5),
+                                    border: Border.all(
+                                      color: AppPalette.inkDark,
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    badgeLabel,
+                                    style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w900,
+                                      color: badgeFg,
+                                      height: 1.0,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
-                        ],
-                      ],
-                    ),
-                  ),
-                );
-              },
+                        ),
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1527,6 +2284,7 @@ class _NormalTierRow extends StatelessWidget {
   final int deckRemaining;
   final PlayerState? viewer;
   final Set<String> evoTargets;
+  final bool suppressBuyHighlight;
   final bool canReserveDeck;
   final TableAnchorRegistry anchors;
   final bool refillAnimEnabled;
@@ -1541,6 +2299,7 @@ class _NormalTierRow extends StatelessWidget {
     required this.deckRemaining,
     required this.viewer,
     required this.evoTargets,
+    this.suppressBuyHighlight = false,
     required this.canReserveDeck,
     required this.anchors,
     required this.refillAnimEnabled,
@@ -1590,14 +2349,20 @@ class _NormalTierRow extends StatelessWidget {
                       child: BoardCardTile(
                         key: Key('card_${deck.faceUp[i]!.id}'),
                         card: deck.faceUp[i]!,
-                        affordable: viewer != null &&
+                        affordable: !suppressBuyHighlight &&
+                            viewer != null &&
                             canAfford(viewer!, deck.faceUp[i]!),
-                        buyStatus: evaluateCardBuyStatus(
-                          viewer,
-                          deck.faceUp[i]!,
-                        ),
+                        buyStatus: suppressBuyHighlight
+                            ? CardBuyStatus.unavailable
+                            : evaluateCardBuyStatus(
+                                viewer,
+                                deck.faceUp[i]!,
+                              ),
                         isEvolutionTarget:
                             evoTargets.contains(deck.faceUp[i]!.id),
+                        suppressEvoMetHighlight: suppressBuyHighlight,
+                        dimmed: suppressBuyHighlight &&
+                            !evoTargets.contains(deck.faceUp[i]!.id),
                         viewerBonuses: viewer?.bonuses,
                         onTap: () => onTapCard(deck.faceUp[i]!),
                       ),
@@ -1646,15 +2411,16 @@ class _VictoryOverlay extends StatelessWidget {
           color: Colors.black.withValues(alpha: 0.72),
           alignment: Alignment.center,
           padding: const EdgeInsets.all(24),
-          child: Container(
-        constraints: const BoxConstraints(maxWidth: 360),
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: AppPalette.surface,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: AppPalette.gold, width: 2),
-        ),
-        child: Column(
+          child: SingleChildScrollView(
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 360),
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: AppPalette.surface,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppPalette.gold, width: 2),
+              ),
+              child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1759,6 +2525,7 @@ class _VictoryOverlay extends StatelessWidget {
           ],
         ),
       ),
+    ),
     ),
         if (viewerWon && showConfetti)
           Positioned.fill(

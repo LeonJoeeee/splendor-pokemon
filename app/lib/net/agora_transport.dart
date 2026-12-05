@@ -149,6 +149,7 @@ class AgoraRoomSession {
         },
         onUserJoined: (RtcConnection conn, int remoteUid, int elapsed) {
           if (_closed) return;
+          _reassembler.clearSender('u_$remoteUid');
           _connectedUids.add(remoteUid);
           _userJoinedCtrl.add(remoteUid);
           _emitMediaSnapshot();
@@ -159,6 +160,7 @@ class AgoraRoomSession {
           UserOfflineReasonType reason,
         ) {
           if (_closed) return;
+          _reassembler.clearSender('u_$remoteUid');
           _connectedUids.remove(remoteUid);
           _remoteVideoOnUids.remove(remoteUid);
           _speakingUids.remove(remoteUid);

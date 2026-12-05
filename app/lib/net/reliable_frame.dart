@@ -4,6 +4,7 @@
 // duplicate suppression, and stale partial-frame pruning.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'protocol.dart';
@@ -15,7 +16,20 @@ class ReliableFrameCodec {
   static const int maxPayloadPerChunk = maxPacketBytes - headerBytes;
   static const int _flagGzip = 0x01;
 
-  int _msgSeq = 0;
+  int _msgSeq;
+
+  /// Starts from a cryptographically random 16-bit sequence so a host restarting
+  /// after a crash won't collide with guests' recent 128-message dedupe window.
+  ReliableFrameCodec({int? initialSeq})
+      : _msgSeq = (initialSeq ?? _randomSeq()) & 0xFFFF;
+
+  static int _randomSeq() {
+    try {
+      return math.Random.secure().nextInt(0x10000);
+    } catch (_) {
+      return math.Random().nextInt(0x10000);
+    }
+  }
 
   static int crc16Ccitt(List<int> data, [int start = 0, int? end]) {
     var crc = 0xFFFF;
@@ -101,6 +115,15 @@ class FrameReassembler {
   FrameReassembler({this.staleTimeout = const Duration(seconds: 10)});
 
   int get pendingCount => _partials.length;
+
+  /// Clears partial frames and dedupe history for [senderKey] (e.g. when a peer
+  /// or restarted host disconnects/rejoins an Agora channel).
+  void clearSender(String senderKey) {
+    final prefix = '$senderKey#';
+    _partials.removeWhere((k, _) => k.startsWith(prefix));
+    _completedRecently.removeWhere((k) => k.startsWith(prefix));
+    _completedOrder.removeWhere((k) => k.startsWith(prefix));
+  }
 
   /// Feeds one raw packet from [senderKey]. Returns decoded [WireMessage] when complete.
   WireMessage? feed(String senderKey, Uint8List packet, {DateTime? now}) {

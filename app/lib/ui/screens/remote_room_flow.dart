@@ -31,7 +31,7 @@ Future<String?> promptAgoraAppId(
     showDragHandle: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setModalState) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             20,
             4,
@@ -132,6 +132,8 @@ Future<void> launchRemoteHostRoom({
         hostRtcUid: agoraHostUid,
         checkpointStore: checkpointStore,
       );
+  // Ensure cross-transport restore (e.g. LAN checkpoint -> Agora remote) binds host RTC UID.
+  host.setHostRtcUid(agoraHostUid);
 
   late final MultiplayerRoomController ctrl;
   final session = AgoraRoomSession(

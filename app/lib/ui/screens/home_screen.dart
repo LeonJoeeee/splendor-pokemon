@@ -133,6 +133,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ? RoomHost.tryRestoreFromCheckpoint(
             checkpointData,
             checkpointStore: _checkpointStore,
+            autoStartTimers: false,
           )
         : null;
     if (choice == 'remote') {

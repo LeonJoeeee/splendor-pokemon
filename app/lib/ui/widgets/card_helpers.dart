@@ -83,6 +83,9 @@ class EvolutionProgressItem {
   CardDef? get availableTarget => boardTarget ?? reservedTarget;
 
   bool get availableOnBoard => boardTarget != null;
+
+  /// Net VP gain from evolving (evolution replaces `ownedCard` with `availableTarget` or `targetSample`).
+  int get netVpGain => (availableTarget ?? targetSample).points - ownedCard.points;
 }
 
 /// Builds the filtered, priority-sorted list of ONLY evolvable Pokémon currently
@@ -108,19 +111,20 @@ List<EvolutionProgressItem> buildEvolutionProgress(
     for (final pile in const [PileKey.tier2, PileKey.tier3, PileKey.tier1]) {
       for (final slot in game.decks[pile]!.faceUp) {
         if (slot != null && slot.speciesId == card.evolvesToSpeciesId) {
-          boardTarget = slot;
-          break;
+          if (boardTarget == null || slot.points > boardTarget.points) {
+            boardTarget = slot;
+          }
         }
       }
-      if (boardTarget != null) break;
     }
 
     CardDef? reservedTarget;
     if (game.config.evolveFromReserved) {
       for (final res in viewer.reserved) {
         if (res.speciesId == card.evolvesToSpeciesId) {
-          reservedTarget = res;
-          break;
+          if (reservedTarget == null || res.points > reservedTarget.points) {
+            reservedTarget = res;
+          }
         }
       }
     }
@@ -146,7 +150,9 @@ List<EvolutionProgressItem> buildEvolutionProgress(
     // 3. Closest to completion (fewest missing permanent bonuses) third.
     final cMiss = a.missingCount.compareTo(b.missingCount);
     if (cMiss != 0) return cMiss;
-    // 4. Higher target VP first.
+    // 4. Higher net VP gain first, then higher target VP.
+    final cNet = b.netVpGain.compareTo(a.netVpGain);
+    if (cNet != 0) return cNet;
     return b.targetSample.points.compareTo(a.targetSample.points);
   });
 

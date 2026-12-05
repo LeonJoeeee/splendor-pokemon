@@ -14,6 +14,7 @@
     <application
         android:label="璀璨宝石：宝可梦"
         android:name="${applicationName}"
+        android:appCategory="game"
         android:icon="@mipmap/ic_launcher">
         <service
             android:name=".RoomForegroundService"

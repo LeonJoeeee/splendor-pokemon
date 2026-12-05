@@ -303,8 +303,12 @@ class _OpponentMiniCard extends StatelessWidget {
                           '球${player.tokens.total} 订${player.reserved.length} 进${player.evolved.length}',
                           maxLines: 1,
                           style: TextStyle(
-                            fontSize: largeLayout ? 10.5 : 8.5,
-                            color: AppPalette.textSecondary,
+                            fontSize: largeLayout ? 11 : 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: (player.tokens.total >= 8 ||
+                                    player.reserved.isNotEmpty)
+                                ? const Color(0xFFF3E2A6)
+                                : const Color(0xFFC5DBD0),
                             height: 1.05,
                           ),
                         ),
@@ -381,26 +385,48 @@ class _MiniBonusDot extends StatelessWidget {
   Widget build(BuildContext context) {
     final vis = visualOfColor(color);
     final active = count > 0;
+    final isBlack = color == BallColor.black;
+    final fillColor = active
+        ? (isBlack ? const Color(0xFF425064) : vis.primary)
+        : vis.primary.withValues(alpha: 0.16);
+    final borderColor = active
+        ? (isBlack ? const Color(0xFFCBD5E1) : AppPalette.borderPixel)
+        : Colors.white12;
     return Container(
       width: 17,
       height: height,
-      alignment: Alignment.center,
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: active ? vis.primary : vis.primary.withValues(alpha: 0.16),
+        color: fillColor,
         borderRadius: BorderRadius.circular(4),
         border: Border.all(
-          color: active ? AppPalette.borderPixel : Colors.white12,
-          width: 0.7,
+          color: borderColor,
+          width: active && isBlack ? 1.0 : 0.7,
         ),
       ),
-      child: Text(
-        '$count',
-        style: TextStyle(
-          fontSize: height >= 18 ? 11.5 : 9,
-          fontWeight: FontWeight.w800,
-          color: active ? vis.onColor : Colors.white38,
-          height: 1,
-        ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (active && isBlack)
+            const Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: ColoredBox(
+                color: Color(0xFFE8C547),
+                child: SizedBox(height: 2.5),
+              ),
+            ),
+          Text(
+            '$count',
+            style: TextStyle(
+              fontSize: height >= 18 ? 11.5 : 9.5,
+              fontWeight: FontWeight.w900,
+              color: active ? vis.onColor : Colors.white38,
+              height: 1,
+            ),
+          ),
+        ],
       ),
     );
   }

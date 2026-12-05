@@ -63,9 +63,10 @@ class _CustomAudioSheetBodyState extends State<_CustomAudioSheetBody> {
   @override
   Widget build(BuildContext context) {
     final bgmTracks = const <(BgmTrack, String)>[
-      (BgmTrack.lobby, '推荐：经典片头/小镇 8-bit 纯音乐'),
-      (BgmTrack.table, '推荐：《目标是宝可梦大师》纯音乐 / 8-bit 版'),
-      (BgmTrack.finalRound, '任意玩家 >10 分自动切换（推荐：《竹兰战》含钢琴前奏）'),
+      (BgmTrack.lobby, '推荐：经典片头 / 小镇 8-bit 纯音乐'),
+      (BgmTrack.tableEarly, '最高分 0–6 分播放（推荐：轻松开局 / 道馆探索曲）'),
+      (BgmTrack.tableMid, '最高分 7–11 分自动切换（推荐：《目标是宝可梦大师》/ 劲敌战）'),
+      (BgmTrack.finalRound, '最高分 12+ 分或最终轮自动切换（推荐：《竹兰战》含钢琴前奏）'),
     ];
     final sfxSlots = const <(SfxCue, String)>[
       (SfxCue.buyCard, '购买 / 收服成功时播放（支持经典收服音效）'),

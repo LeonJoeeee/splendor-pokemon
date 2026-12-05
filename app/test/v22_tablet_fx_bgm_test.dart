@@ -107,10 +107,8 @@ void main() {
       // Xiaomi Pad 9 Pro Max 13.3" 3:2 landscape (3408x2272 @ 2.5x -> 1363x909)
       expect(isTabletViewport(const Size(1363, 909)), isTrue);
       expect(isLandscapeTabletLayout(const Size(1363, 909)), isTrue);
-      expect(isPortraitTabletLayout(const Size(1363, 909)), isFalse);
 
-      // Xiaomi Pad 9 Pro Max portrait
-      expect(isPortraitTabletLayout(const Size(909, 1363)), isTrue);
+      // Portrait aspect never triggers dual-pane landscape layout
       expect(isLandscapeTabletLayout(const Size(909, 1363)), isFalse);
 
       // Standard 16:10 Android tablet landscape
@@ -482,14 +480,14 @@ void main() {
       expect(spy.lastBgmIsDeviceFile, isFalse);
     });
 
-    test('v2.3.0 switches BGM at >10 VP climax, ducks BGM on Catch/Evolve fanfares, and supports custom SFX fallback', () async {
+    test('v2.5.0 switches 3-stage BGM (0-6 / 7-11 / 12+ VP), ducks BGM on Catch/Evolve fanfares, and supports custom SFX fallback', () async {
       SharedPreferences.setMockInitialValues({});
       final spy = _SpyAudioBackend();
       final audio = GameAudioManager.instance;
       await audio.resetForTest(spy);
 
-      await audio.setBgmTrack(BgmTrack.table);
-      expect(spy.lastBgmPath, BgmTrack.table.assetPath);
+      await audio.setBgmTrack(BgmTrack.tableEarly);
+      expect(spy.lastBgmPath, BgmTrack.tableEarly.assetPath);
       expect(spy.bgmVolume, closeTo(GameAudioManager.normalBgmVolume, 1e-6));
 
       var game = SoloGameController.createNewSoloGame(
@@ -499,11 +497,12 @@ void main() {
       );
       final bulba = allCards.firstWhere((c) => c.speciesId == 'BULBASAUR');
 
-      // Exactly 10 VP does NOT cross "> 10 VP" climax threshold yet.
-      final p10 = List<PlayerState>.from(game.players);
-      p10[1] = p10[1].copyWith(points: 10);
-      final game10 = game.copyWith(players: p10);
-      expect(GameAudioManager.isClimaxPhase(game10), isFalse);
+      // Stage 1: 0–6 VP stays on tableEarly.
+      final p6 = List<PlayerState>.from(game.players);
+      p6[1] = p6[1].copyWith(points: 6);
+      final game6 = game.copyWith(players: p6);
+      expect(GameAudioManager.battleTrackForState(game6), BgmTrack.tableEarly);
+      expect(GameAudioManager.isClimaxPhase(game6), isFalse);
       await audio.playEvents(
         [
           BuyCardFx(
@@ -517,9 +516,9 @@ void main() {
           ),
         ],
         viewerIndex: 0,
-        nextGame: game10,
+        nextGame: game6,
       );
-      expect(audio.currentTrack, BgmTrack.table);
+      expect(audio.currentTrack, BgmTrack.tableEarly);
 
       // Fanfare SFX ducks BGM volume cleanly!
       expect(audio.fanfareDuckActive, isTrue);
@@ -531,11 +530,12 @@ void main() {
         ),
       );
 
-      // Crossing strictly >10 VP (11 VP) triggers Champion Battle climax switch!
-      final p11 = List<PlayerState>.from(game.players);
-      p11[1] = p11[1].copyWith(points: 11);
-      final game11 = game.copyWith(players: p11);
-      expect(GameAudioManager.isClimaxPhase(game11), isTrue);
+      // Stage 2: 7–11 VP shifts cleanly into tableMid!
+      final p7 = List<PlayerState>.from(game.players);
+      p7[1] = p7[1].copyWith(points: 7);
+      final game7 = game.copyWith(players: p7);
+      expect(GameAudioManager.battleTrackForState(game7), BgmTrack.tableMid);
+      expect(GameAudioManager.isClimaxPhase(game7), isFalse);
       await audio.playEvents(
         [
           BuyCardFx(
@@ -549,7 +549,37 @@ void main() {
           ),
         ],
         viewerIndex: 0,
-        nextGame: game11,
+        nextGame: game7,
+      );
+      expect(audio.currentTrack, BgmTrack.tableMid);
+      expect(spy.lastBgmPath, BgmTrack.tableMid.assetPath);
+
+      final p11 = List<PlayerState>.from(game.players);
+      p11[1] = p11[1].copyWith(points: 11);
+      final game11 = game.copyWith(players: p11);
+      expect(GameAudioManager.battleTrackForState(game11), BgmTrack.tableMid);
+      expect(GameAudioManager.isClimaxPhase(game11), isFalse);
+
+      // Stage 3: 12+ VP triggers Champion Battle climax switch!
+      final p12 = List<PlayerState>.from(game.players);
+      p12[1] = p12[1].copyWith(points: 12);
+      final game12 = game.copyWith(players: p12);
+      expect(GameAudioManager.battleTrackForState(game12), BgmTrack.finalRound);
+      expect(GameAudioManager.isClimaxPhase(game12), isTrue);
+      await audio.playEvents(
+        [
+          BuyCardFx(
+            actorIndex: 1,
+            actorName: '电脑1',
+            card: bulba,
+            boardSlot: null,
+            refillCard: null,
+            paidTokens: const [],
+            pointsGained: bulba.points,
+          ),
+        ],
+        viewerIndex: 0,
+        nextGame: game12,
       );
       expect(audio.currentTrack, BgmTrack.finalRound);
       expect(spy.lastBgmPath, BgmTrack.finalRound.assetPath);

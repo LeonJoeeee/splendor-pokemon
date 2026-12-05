@@ -389,6 +389,8 @@ class PokeZeroEngine {
   static const int defaultWorlds = 2;
   static const int defaultSims = 256;
 
+  final Set<ReceivePort> _pendingPorts = {};
+
   /// Runs fair Multi-World MaxN CRN-PUCT search on the background worker Isolate.
   /// Returns `null` if native engine is not ready or encounters an error.
   Future<PokeZeroDecision?> chooseMoveAsync(
@@ -402,6 +404,7 @@ class PokeZeroEngine {
 
     final packed = packPublicState(fairState);
     final respPort = ReceivePort();
+    _pendingPorts.add(respPort);
     try {
       port.send([
         respPort.sendPort,
@@ -410,11 +413,13 @@ class PokeZeroEngine {
         numWorlds,
         totalSims,
       ]);
-      final res = await respPort.first as Map<String, Object?>;
-      return _parseAndValidate(fairState, res);
+      final raw = await respPort.first;
+      if (raw is! Map<String, Object?>) return null;
+      return _parseAndValidate(fairState, raw);
     } catch (_) {
       return null;
     } finally {
+      _pendingPorts.remove(respPort);
       respPort.close();
     }
   }
@@ -423,8 +428,8 @@ class PokeZeroEngine {
   PokeZeroDecision? chooseMoveSync(
     GameState fairState, {
     required int pubSeed,
-    int numWorlds = 2,
-    int totalSims = 64,
+    int numWorlds = defaultWorlds,
+    int totalSims = defaultSims,
   }) {
     final h = _syncHandle;
     if (h == null) return null;
@@ -469,6 +474,13 @@ class PokeZeroEngine {
     }
     _isolate?.kill(priority: Isolate.beforeNextEvent);
     _isolate = null;
+    // Unblock any in-flight chooseMoveAsync calls immediately instead of hanging.
+    for (final p in List<ReceivePort>.of(_pendingPorts)) {
+      try {
+        p.sendPort.send(null);
+      } catch (_) {}
+    }
+    _pendingPorts.clear();
     _syncHandle?.dispose();
     _syncHandle = null;
   }

@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../engine/engine.dart';
+import '../layout_metrics.dart';
 import '../theme.dart';
 import '../widgets/pokeball_widget.dart';
 import '../widgets/pokemon_sprite.dart';
@@ -406,9 +407,15 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     RenderBox? box,
     int playerIndex,
     int? viewerIndex,
-    Size size,
-  ) {
+    Size size, {
+    String? cardId,
+  }) {
     if (viewerIndex != null && playerIndex == viewerIndex && box != null) {
+      if (cardId != null) {
+        final exactCard =
+            widget.anchors.centerIn(box, 'my_reserved_card_$cardId');
+        if (exactCard != null) return exactCard;
+      }
       final tray = widget.anchors.centerIn(box, 'my_reserved_tray');
       if (tray != null) return tray;
     }
@@ -453,7 +460,13 @@ class _TableFxOverlayState extends State<TableFxOverlay>
           final start = ev.boardSlot != null
               ? _resolveOrFallback(
                   box, ev.boardSlot!.anchorId, const Offset(0.5, 0.45), size)
-              : _playerReserveCenter(box, ev.actorIndex, viewerIndex, size);
+              : _playerReserveCenter(
+                  box,
+                  ev.actorIndex,
+                  viewerIndex,
+                  size,
+                  cardId: ev.card.id,
+                );
           final end = _playerCenter(box, ev.actorIndex, viewerIndex, size);
           final isSpecial = ev.card.kind == CardKind.rare ||
               ev.card.kind == CardKind.legendary;
@@ -812,7 +825,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
       duration: const Duration(milliseconds: 1050),
       slotTag: 'your_turn_ribbon',
       builder: (_, rawT, size) {
-        final isTablet = size.shortestSide >= 600.0;
+        final isTablet = isLandscapeTabletLayout(size);
         final slideIn = rawT < 0.18
             ? Curves.easeOutBack.transform(rawT / 0.18)
             : rawT > 0.78
@@ -920,20 +933,32 @@ class _TableFxOverlayState extends State<TableFxOverlay>
       duration: const Duration(milliseconds: 1450),
       slotTag: 'callout_seat_$actorIndex',
       builder: (_, rawT, size) {
-        final isTablet = size.shortestSide >= 600.0;
+        final isTablet = isLandscapeTabletLayout(size);
         final enter = rawT < 0.14
             ? Curves.easeOutBack.transform(rawT / 0.14)
             : rawT > 0.84
                 ? 1.0 - Curves.easeInCubic.transform((rawT - 0.84) / 0.16)
                 : 1.0;
         final maxBubbleW = isTablet ? 256.0 : 210.0;
-        final desiredLeft = anchor.dx - maxBubbleW / 2;
-        final clampedLeft = desiredLeft
-            .clamp(8.0, math.max(8.0, size.width - maxBubbleW - 8.0))
-            .toDouble();
-        final topY = (anchor.dy + (isTablet ? 44.0 : 34.0))
-            .clamp(58.0, size.height * 0.45)
-            .toDouble();
+        // On landscape dual-pane tablets, dock the opponent callout cleanly along
+        // the top-right edge of the left card pane so it NEVER obscures the 6
+        // clickable balls inside the right-pane PublicSupplyBank!
+        final double clampedLeft;
+        final double topY;
+        if (isTablet) {
+          clampedLeft = (size.width * 0.58 - maxBubbleW - 14.0)
+              .clamp(12.0, math.max(12.0, size.width - maxBubbleW - 12.0))
+              .toDouble();
+          topY = 14.0;
+        } else {
+          final desiredLeft = anchor.dx - maxBubbleW / 2;
+          clampedLeft = desiredLeft
+              .clamp(8.0, math.max(8.0, size.width - maxBubbleW - 8.0))
+              .toDouble();
+          topY = (anchor.dy + 34.0)
+              .clamp(58.0, size.height * 0.45)
+              .toDouble();
+        }
 
         return Positioned(
           key: Key('opp_callout_$actorIndex'),
@@ -1047,16 +1072,22 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     required Color glowColor,
     Duration duration = const Duration(milliseconds: 900),
   }) {
-    final mid = Offset(
-      (start.dx + end.dx) * 0.5 + (start.dx < end.dx ? 28.0 : -28.0),
-      math.min(start.dy, end.dy) - 54.0,
-    );
     _spawn(
       duration: duration,
       builder: (_, rawT, overlaySize) {
-        final isTablet = overlaySize.shortestSide >= 600.0;
+        final isTablet = isLandscapeTabletLayout(overlaySize);
         final cardW = isTablet ? 104.0 : 76.0;
         final cardH = isTablet ? 138.0 : 102.0;
+        // Keep mid-air flight control point inside screen bounds so top-row
+        // Legendary/Rare cards never clip off the top edge on landscape tablets.
+        final mid = Offset(
+          ((start.dx + end.dx) * 0.5 + (start.dx < end.dx ? 28.0 : -28.0))
+              .clamp(cardW * 0.5, math.max(cardW * 0.5, overlaySize.width - cardW * 0.5))
+              .toDouble(),
+          (math.min(start.dy, end.dy) - 54.0)
+              .clamp(cardH * 0.52, math.max(cardH * 0.52, overlaySize.height - cardH * 0.52))
+              .toDouble(),
+        );
         // First 24% of flight lifts & showcases the card right at its slot so
         // the player clearly identifies which Pokémon was captured/reserved!
         const liftFrac = 0.24;
@@ -1120,7 +1151,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
       duration: Duration(milliseconds: highArc ? 920 : 840),
       builder: (_, rawT, overlaySize) {
         if (rawT < delayFrac) return const SizedBox.shrink();
-        final isTablet = overlaySize.shortestSide >= 600.0;
+        final isTablet = isLandscapeTabletLayout(overlaySize);
         final ballSz = isTablet ? 40.0 : 32.0;
 
         // Long cross-table flights (e.g. Top Public Supply Bank -> Bottom Personal Dock)
@@ -1266,7 +1297,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     _spawn(
       duration: const Duration(milliseconds: 1220),
       builder: (_, rawT, overlaySize) {
-        final isTablet = overlaySize.shortestSide >= 600.0;
+        final isTablet = isLandscapeTabletLayout(overlaySize);
         final boxSz = isTablet ? 200.0 : 156.0;
         final ringT = Curves.easeOutQuart.transform(rawT);
         final fade = rawT < 0.78 ? 1.0 : (1.0 - (rawT - 0.78) / 0.22);
@@ -1348,7 +1379,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
       duration: const Duration(milliseconds: 920),
       slotTag: 'viewer_catch_snap',
       builder: (_, rawT, size) {
-        final isTablet = size.shortestSide >= 600.0;
+        final isTablet = isLandscapeTabletLayout(size);
         final ballSz = isTablet ? 48.0 : 38.0;
         final boxSz = isTablet ? 136.0 : 112.0;
 
@@ -1472,7 +1503,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
       duration: const Duration(milliseconds: 2150),
       slotTag: 'classic_evo_theater',
       builder: (_, rawT, size) {
-        final isTablet = size.shortestSide >= 600.0;
+        final isTablet = isLandscapeTabletLayout(size);
         final stageW =
             math.min(size.width - 32.0, isTablet ? 376.0 : 292.0);
         final stageH = isTablet ? 256.0 : 216.0;
@@ -1733,7 +1764,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     _spawn(
       duration: const Duration(milliseconds: 1320),
       builder: (_, rawT, size) {
-        final isTablet = size.shortestSide >= 600.0;
+        final isTablet = isLandscapeTabletLayout(size);
         final rise = Curves.easeOutCubic.transform(rawT) * (isTablet ? 52.0 : 44.0);
         final opacity = rawT < 0.14
             ? rawT / 0.14
@@ -1793,7 +1824,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
       duration: const Duration(milliseconds: 2200),
       slotTag: 'final_round_banner',
       builder: (_, rawT, size) {
-        final isTablet = size.shortestSide >= 600.0;
+        final isTablet = isLandscapeTabletLayout(size);
         final slideIn = rawT < 0.16
             ? Curves.easeOutBack.transform(rawT / 0.16)
             : rawT > 0.84

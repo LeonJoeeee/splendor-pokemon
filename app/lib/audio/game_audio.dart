@@ -21,8 +21,12 @@ import '../ui/animations/table_fx_events.dart';
 enum BgmTrack {
   none(null, ''),
   lobby('audio/bgm_lobby.ogg', '大厅音乐'),
-  table('audio/bgm_table.ogg', '对局前半段音乐'),
-  finalRound('audio/bgm_final_round.ogg', '后半段决胜曲 (>10分)');
+  tableEarly('audio/bgm_table.ogg', '对局前期 (0–6分)'),
+  tableMid('audio/bgm_table_mid.ogg', '对局中盘 (7–11分)'),
+  finalRound('audio/bgm_final_round.ogg', '决胜冲刺 (12+分)');
+
+  /// Backward-compatible alias for the opening battle track.
+  static const BgmTrack table = tableEarly;
 
   final String? assetPath;
   final String labelZh;
@@ -160,6 +164,7 @@ class _AudioplayersBackend implements AudioBackend {
   AudioPlayer? _fanfarePlayer;
   StreamSubscription<void>? _fanfareCompleteSub;
   VoidCallback? _onFanfareComplete;
+  bool _fanfareActive = false;
   final List<AudioPlayer> _sfxPool = [];
   int _sfxCursor = 0;
 
@@ -182,6 +187,8 @@ class _AudioplayersBackend implements AudioBackend {
         await _fanfarePlayer!.setPlayerMode(PlayerMode.mediaPlayer);
         await _fanfarePlayer!.setReleaseMode(ReleaseMode.stop);
         _fanfareCompleteSub = _fanfarePlayer!.onPlayerComplete.listen((_) {
+          if (!_fanfareActive) return;
+          _fanfareActive = false;
           _onFanfareComplete?.call();
         });
       }
@@ -256,8 +263,10 @@ class _AudioplayersBackend implements AudioBackend {
       if (isDeviceFile || isFanfare) {
         final fp = _fanfarePlayer;
         if (fp == null) return false;
+        _fanfareActive = false;
         await fp.stop();
         await fp.setVolume(volume.clamp(0.0, 1.0));
+        _fanfareActive = true;
         await fp.play(
           isDeviceFile ? DeviceFileSource(path) : AssetSource(path),
         );
@@ -278,6 +287,7 @@ class _AudioplayersBackend implements AudioBackend {
   @override
   Future<void> stopFanfare() async {
     try {
+      _fanfareActive = false;
       await _fanfarePlayer?.stop();
     } catch (_) {}
   }
@@ -303,14 +313,27 @@ class GameAudioManager with WidgetsBindingObserver {
   GameAudioManager._();
   static final GameAudioManager instance = GameAudioManager._();
 
-  /// Any trainer strictly exceeding 10 VP (i.e. >= 11 VP) shifts the match into
-  /// the high-tension second-half Champion Battle theme (piano prelude + clash).
-  static const int climaxScoreThreshold = 10;
+  /// Score cutoffs for the 3-stage dynamic battle soundtrack:
+  ///   - Stage 1 (0–6 VP):  [BgmTrack.tableEarly]
+  ///   - Stage 2 (7–11 VP): [BgmTrack.tableMid]
+  ///   - Stage 3 (12+ VP or final round triggered): [BgmTrack.finalRound]
+  static const int midBattleScoreThreshold = 6;
+  static const int climaxScoreThreshold = 11;
 
-  static bool isClimaxPhase(GameState game) {
-    if (game.endTriggeredByPlayerIndex != null) return true;
-    return game.players.any((p) => p.points > climaxScoreThreshold);
+  /// Single source of truth mapping live table state to the active battle BGM track.
+  static BgmTrack battleTrackForState(GameState game) {
+    if (game.endTriggeredByPlayerIndex != null) return BgmTrack.finalRound;
+    var maxScore = 0;
+    for (final p in game.players) {
+      if (p.points > maxScore) maxScore = p.points;
+    }
+    if (maxScore > climaxScoreThreshold) return BgmTrack.finalRound;
+    if (maxScore > midBattleScoreThreshold) return BgmTrack.tableMid;
+    return BgmTrack.tableEarly;
   }
+
+  static bool isClimaxPhase(GameState game) =>
+      battleTrackForState(game) == BgmTrack.finalRound;
 
   static const List<SfxCue> customizableSfxCues = [
     SfxCue.buyCard,
@@ -348,6 +371,9 @@ class GameAudioManager with WidgetsBindingObserver {
   bool _fanfareDuckActive = false;
   Timer? _fanfareDuckTimer;
   int _fanfareDuckGen = 0;
+  int _activeFanfareGen = 0;
+  int _fanfareStartGen = 0;
+  int _bgmEventSeq = 0;
 
   BgmTrack _desiredTrack = BgmTrack.none;
   BgmTrack _playingTrack = BgmTrack.none;
@@ -389,13 +415,15 @@ class GameAudioManager with WidgetsBindingObserver {
         sfxEnabled.value = prefs.getBool(_kPrefSfx) ?? true;
 
         final loadedBgmNames = <BgmTrack, String>{};
-        for (final t in const [
-          BgmTrack.lobby,
-          BgmTrack.table,
-          BgmTrack.finalRound,
-        ]) {
-          final p = prefs.getString('$_kPrefCustomBgmPrefix${t.name}');
-          final n = prefs.getString('$_kPrefCustomBgmNamePrefix${t.name}');
+        for (final t in BgmTrack.values) {
+          if (t == BgmTrack.none) continue;
+          var p = prefs.getString('$_kPrefCustomBgmPrefix${t.name}');
+          var n = prefs.getString('$_kPrefCustomBgmNamePrefix${t.name}');
+          // Migrate legacy 'table' preference key smoothly into 'tableEarly'.
+          if (t == BgmTrack.tableEarly && (p == null || p.isEmpty)) {
+            p = prefs.getString('${_kPrefCustomBgmPrefix}table');
+            n = prefs.getString('${_kPrefCustomBgmNamePrefix}table');
+          }
           if (p != null && p.isNotEmpty && File(p).existsSync()) {
             _customBgmPaths[t] = p;
             loadedBgmNames[t] = (n != null && n.isNotEmpty) ? n : '自定义音轨';
@@ -417,7 +445,7 @@ class GameAudioManager with WidgetsBindingObserver {
     }
 
     await _backend.configureContext();
-    _backend.setOnFanfareComplete(_restoreFromFanfareDuck);
+    _backend.setOnFanfareComplete(_onBackendFanfareComplete);
 
     if (!_observerAttached) {
       try {
@@ -437,6 +465,9 @@ class GameAudioManager with WidgetsBindingObserver {
     _fanfareDuckTimer?.cancel();
     _fanfareDuckTimer = null;
     _fanfareDuckGen++;
+    _activeFanfareGen = 0;
+    _fanfareStartGen = 0;
+    _bgmEventSeq = 0;
     _fanfareDuckActive = false;
     _backend = mockBackend;
     _initialized = true;
@@ -452,7 +483,7 @@ class GameAudioManager with WidgetsBindingObserver {
     bgmEnabled.value = true;
     sfxEnabled.value = true;
     await _backend.configureContext();
-    _backend.setOnFanfareComplete(_restoreFromFanfareDuck);
+    _backend.setOnFanfareComplete(_onBackendFanfareComplete);
   }
 
   /// Opens the native Android SAF audio picker to import a local MP3/OGG/WAV
@@ -476,22 +507,38 @@ class GameAudioManager with WidgetsBindingObserver {
     return customBgmNames.value[track];
   }
 
+  void _pruneReplacedCustomFile(String? prevPath, String newPath) {
+    if (prevPath == null || prevPath.isEmpty || prevPath == newPath) return;
+    if (!prevPath.contains('custom_bgm')) return;
+    try {
+      final f = File(prevPath);
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
+  }
+
   Future<void> setCustomBgmFile(
     BgmTrack track, {
     required String path,
     required String displayName,
   }) async {
     if (track == BgmTrack.none) return;
+    final prevPath = _customBgmPaths[track];
     _customBgmPaths[track] = path;
     final nextNames = Map<BgmTrack, String>.from(customBgmNames.value)
       ..[track] = displayName;
     customBgmNames.value = Map.unmodifiable(nextNames);
+    var persisted = false;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('$_kPrefCustomBgmPrefix${track.name}', path);
-      await prefs.setString(
+      final okPath =
+          await prefs.setString('$_kPrefCustomBgmPrefix${track.name}', path);
+      final okName = await prefs.setString(
           '$_kPrefCustomBgmNamePrefix${track.name}', displayName);
+      persisted = okPath && okName;
     } catch (_) {}
+    if (persisted) {
+      _pruneReplacedCustomFile(prevPath, path);
+    }
     if (_desiredTrack == track) {
       _playingSourceKey = null;
       await _syncBgm();
@@ -507,11 +554,19 @@ class GameAudioManager with WidgetsBindingObserver {
     try {
       await _customBgmChannel
           .invokeMethod<void>('clearAudio', {'trackKey': track.name});
+      if (track == BgmTrack.tableEarly) {
+        await _customBgmChannel
+            .invokeMethod<void>('clearAudio', {'trackKey': 'table'});
+      }
     } catch (_) {}
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('$_kPrefCustomBgmPrefix${track.name}');
       await prefs.remove('$_kPrefCustomBgmNamePrefix${track.name}');
+      if (track == BgmTrack.tableEarly) {
+        await prefs.remove('${_kPrefCustomBgmPrefix}table');
+        await prefs.remove('${_kPrefCustomBgmNamePrefix}table');
+      }
     } catch (_) {}
     if (_desiredTrack == track) {
       _playingSourceKey = null;
@@ -546,16 +601,23 @@ class GameAudioManager with WidgetsBindingObserver {
     required String displayName,
   }) async {
     if (cue.customSlotKey == null) return;
+    final prevPath = _customSfxPaths[cue];
     _customSfxPaths[cue] = path;
     final nextNames = Map<SfxCue, String>.from(customSfxNames.value)
       ..[cue] = displayName;
     customSfxNames.value = Map.unmodifiable(nextNames);
+    var persisted = false;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('$_kPrefCustomSfxPrefix${cue.name}', path);
-      await prefs.setString(
+      final okPath =
+          await prefs.setString('$_kPrefCustomSfxPrefix${cue.name}', path);
+      final okName = await prefs.setString(
           '$_kPrefCustomSfxNamePrefix${cue.name}', displayName);
+      persisted = okPath && okName;
     } catch (_) {}
+    if (persisted) {
+      _pruneReplacedCustomFile(prevPath, path);
+    }
   }
 
   Future<void> clearCustomSfx(SfxCue cue) async {
@@ -606,14 +668,30 @@ class GameAudioManager with WidgetsBindingObserver {
   }
 
   Future<void> setBgmTrack(BgmTrack track) async {
+    _bgmEventSeq++;
+    await _setBgmTrackInternal(track);
+  }
+
+  Future<void> _setBgmTrackInternal(BgmTrack track) async {
     _desiredTrack = track;
     await _syncBgm();
+  }
+
+  void _onBackendFanfareComplete() {
+    // Ignore stale onPlayerComplete events belonging to a fanfare that was
+    // already replaced by a newer playSfx(fanfare) call.
+    if (_activeFanfareGen == 0 || _activeFanfareGen != _fanfareStartGen) {
+      return;
+    }
+    _activeFanfareGen = 0;
+    _restoreFromFanfareDuck();
   }
 
   void _restoreFromFanfareDuck() {
     _fanfareDuckTimer?.cancel();
     _fanfareDuckTimer = null;
     _fanfareDuckGen++;
+    _activeFanfareGen = 0;
     if (!_fanfareDuckActive) return;
     _fanfareDuckActive = false;
     if (_playingTrack != BgmTrack.none &&
@@ -701,10 +779,37 @@ class GameAudioManager with WidgetsBindingObserver {
         File(customPath).existsSync();
 
     if (cue.fanfareDuckMs > 0) {
-      // Custom Evolution BGM / Catch jingle clips restore immediately via
-      // onPlayerComplete; use a generous 15s cap only as a safety fallback.
+      // Mark the incoming fanfare generation BEFORE awaiting stop/play so any
+      // stale onPlayerComplete emitted for an interrupted fanfare is ignored.
+      _fanfareStartGen++;
+      final myFanfareGen = _fanfareStartGen;
+      _activeFanfareGen = 0;
       final maxDuckMs = useDeviceFile ? 15000 : cue.fanfareDuckMs + 400;
       await _duckBgmForFanfare(maxDuckMs);
+
+      var ok = false;
+      if (useDeviceFile) {
+        ok = await _backend.playSfx(
+          customPath,
+          vol,
+          isDeviceFile: true,
+          isFanfare: true,
+        );
+      }
+      if (!ok) {
+        ok = await _backend.playSfx(
+          cue.assetPath,
+          vol,
+          isDeviceFile: false,
+          isFanfare: cue.isFanfare,
+        );
+      }
+      if (ok && myFanfareGen == _fanfareStartGen) {
+        _activeFanfareGen = myFanfareGen;
+      } else if (!ok && myFanfareGen == _fanfareStartGen) {
+        _restoreFromFanfareDuck();
+      }
+      return;
     }
 
     if (useDeviceFile) {
@@ -716,36 +821,38 @@ class GameAudioManager with WidgetsBindingObserver {
       );
       if (ok) return;
     }
-    final ok = await _backend.playSfx(
+    await _backend.playSfx(
       cue.assetPath,
       vol,
       isDeviceFile: false,
       isFanfare: cue.isFanfare,
     );
-    if (!ok && cue.fanfareDuckMs > 0) {
-      _restoreFromFanfareDuck();
-    }
   }
 
-  /// Dispatches tactile SFX and dynamic BGM shifts for strictly consecutive tabletop events.
-  /// When [nextGame] crosses the second-half climax threshold (any player > 10 VP),
-  /// smoothly transitions into [BgmTrack.finalRound] (Piano Prelude + Champion Battle).
+  /// Dispatches tactile SFX and dynamic 3-stage battle BGM shifts for strictly
+  /// consecutive tabletop events (0–6 VP -> 7–11 VP -> 12+ VP / final round).
   Future<void> playEvents(
     List<TableFxEvent> events, {
     required int? viewerIndex,
     GameState? nextGame,
   }) async {
+    final eventSeq = ++_bgmEventSeq;
     var triggeredFinalCue = false;
+    final hasVictory = events.any((e) => e is VictoryFx);
     for (final ev in events) {
       switch (ev) {
         case BuyCardFx():
-          final isSpecial = ev.card.kind == CardKind.rare ||
-              ev.card.kind == CardKind.legendary;
-          await playSfx(isSpecial ? SfxCue.buySpecial : SfxCue.buyCard);
+          if (!hasVictory) {
+            final isSpecial = ev.card.kind == CardKind.rare ||
+                ev.card.kind == CardKind.legendary;
+            await playSfx(isSpecial ? SfxCue.buySpecial : SfxCue.buyCard);
+          }
         case ReserveCardFx():
           await playSfx(SfxCue.reserve);
         case EvolveCardFx():
-          await playSfx(SfxCue.evolve);
+          if (!hasVictory) {
+            await playSfx(SfxCue.evolve);
+          }
         case TakeTokensFx():
           await playSfx(SfxCue.ballConfirm);
         case DiscardTokensFx():
@@ -757,22 +864,30 @@ class GameAudioManager with WidgetsBindingObserver {
         case FinalRoundFx():
           triggeredFinalCue = true;
           await playSfx(SfxCue.finalRound);
-          await setBgmTrack(BgmTrack.finalRound);
+          if (eventSeq == _bgmEventSeq) {
+            await _setBgmTrackInternal(BgmTrack.finalRound);
+          }
         case VictoryFx():
           await playSfx(SfxCue.victory);
       }
     }
 
-    // Dynamic second-half climax transition: once ANY trainer exceeds 10 VP,
-    // switch from table theme into the Champion Battle track (Piano Prelude + Duel).
-    if (nextGame != null &&
+    // Dynamic 3-stage battle soundtrack progression across 0–6 / 7–11 / 12+ VP.
+    // Ignore stale async playEvents completions so an older snapshot never rolls BGM back.
+    if (eventSeq == _bgmEventSeq &&
+        nextGame != null &&
         !nextGame.isGameOver &&
-        isClimaxPhase(nextGame) &&
-        _desiredTrack == BgmTrack.table) {
-      if (!triggeredFinalCue) {
-        await playSfx(SfxCue.finalRound);
+        _desiredTrack != BgmTrack.none &&
+        _desiredTrack != BgmTrack.lobby) {
+      final desired = battleTrackForState(nextGame);
+      if (desired != _desiredTrack) {
+        if (desired == BgmTrack.finalRound && !triggeredFinalCue) {
+          await playSfx(SfxCue.finalRound);
+        }
+        if (eventSeq == _bgmEventSeq) {
+          await _setBgmTrackInternal(desired);
+        }
       }
-      await setBgmTrack(BgmTrack.finalRound);
     }
   }
 
