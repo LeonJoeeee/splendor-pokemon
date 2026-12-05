@@ -21,6 +21,8 @@ class BoardCardTile extends StatelessWidget {
   final bool affordable;
   final CardBuyStatus? buyStatus;
   final bool isEvolutionTarget;
+  final bool suppressEvoMetHighlight;
+  final bool dimmed;
   final ColorVector? viewerBonuses;
   final VoidCallback? onTap;
 
@@ -30,6 +32,8 @@ class BoardCardTile extends StatelessWidget {
     required this.affordable,
     this.buyStatus,
     required this.isEvolutionTarget,
+    this.suppressEvoMetHighlight = false,
+    this.dimmed = false,
     this.viewerBonuses,
     this.onTap,
   });
@@ -58,7 +62,8 @@ class BoardCardTile extends StatelessWidget {
     final status = _effectiveBuyStatus;
     final evoReq = primaryEvolveRequirement(card);
     final evoTarget = speciesRepresentative(card.evolvesToSpeciesId);
-    final evoReqMet = card.canEvolve &&
+    final evoReqMet = !suppressEvoMetHighlight &&
+        card.canEvolve &&
         viewerBonuses != null &&
         viewerBonuses!.meets(card.evolveCost!);
 
@@ -101,7 +106,7 @@ class BoardCardTile extends StatelessWidget {
 
     final costs = _sortedCosts();
 
-    return GestureDetector(
+    final cardWidget = GestureDetector(
       onTap: onTap,
       child: LayoutBuilder(
         builder: (context, outer) {
@@ -185,18 +190,25 @@ class BoardCardTile extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: vpFont,
                                 fontWeight: FontWeight.w900,
-                                color: Colors.white,
+                                color: bonusVis.onColor,
                                 height: 1.0,
-                                shadows: const [
-                                  Shadow(
-                                    color: AppPalette.inkDark,
-                                    offset: Offset(1, 1),
-                                  ),
-                                  Shadow(
-                                    color: AppPalette.inkDark,
-                                    offset: Offset(-0.7, -0.7),
-                                  ),
-                                ],
+                                shadows: bonusVis.onColor == Colors.white
+                                    ? const [
+                                        Shadow(
+                                          color: AppPalette.inkDark,
+                                          offset: Offset(1, 1),
+                                        ),
+                                        Shadow(
+                                          color: AppPalette.inkDark,
+                                          offset: Offset(-0.7, -0.7),
+                                        ),
+                                      ]
+                                    : const [
+                                        Shadow(
+                                          color: Color(0xAAFFFBE6),
+                                          offset: Offset(0.7, 0.7),
+                                        ),
+                                      ],
                               ),
                             ),
                           ),
@@ -236,28 +248,44 @@ class BoardCardTile extends StatelessWidget {
                         final bodyW = box.maxWidth;
                         final tight = !isTabletCard && (bodyH < 72 || bodyW < 74);
                         final usableArtH = math.max(24.0, bodyH - nameBarH - 4);
+                        final topClearance =
+                            (!isTabletCard && actionBadgeText != null)
+                                ? (tight ? 12.0 : 14.0)
+                                : 0.0;
+                        final availSpriteH =
+                            math.max(22.0, usableArtH - topClearance);
                         final artSize = isTabletCard
                             ? math
-                                .min(usableArtH * 0.74, bodyW * 0.62)
-                                .clamp(44.0, 120.0)
-                            : (bodyH * (tight ? 0.56 : 0.62))
-                                .clamp(24.0, (bodyW * 0.62).clamp(26.0, 56.0));
+                                .min(usableArtH * 0.72, bodyW * 0.58)
+                                .clamp(44.0, 116.0)
+                            : math
+                                .min(
+                                  availSpriteH * (tight ? 0.80 : 0.86),
+                                  bodyW * 0.56,
+                                )
+                                .clamp(24.0, 52.0);
                         final costRowH = isTabletCard
                             ? ((usableArtH - 4) / (costs.length + 1.15))
                                 .clamp(15.0, 24.0)
                             : (bodyH / (costs.length + 1.3))
                                 .clamp(11.0, tight ? 13.0 : 14.5);
 
+                        final spriteTop = math.min(
+                          math.max(0.0, usableArtH - artSize),
+                          topClearance + (availSpriteH - artSize) * 0.50,
+                        );
+                        final rightInset = isTabletCard ? 8.0 : 4.0;
+
                         return Stack(
                           clipBehavior: Clip.hardEdge,
                           children: [
                             // Subtle retro circular emblem behind Pokémon artwork.
                             Positioned(
-                              right: isTabletCard ? 8 : 3,
-                              top: (usableArtH - artSize) * 0.42,
+                              right: rightInset + (isTabletCard ? 2 : 1),
+                              top: math.max(0.0, spriteTop - 2),
                               child: Container(
-                                width: artSize * 0.94,
-                                height: artSize * 0.94,
+                                width: artSize * 0.92,
+                                height: artSize * 0.92,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: bonusVis.primary.withValues(alpha: 0.09),
@@ -265,10 +293,10 @@ class BoardCardTile extends StatelessWidget {
                               ),
                             ),
 
-                            // Pokémon sprite positioned cleanly right-of-center so costs never overlap.
+                            // Pokémon sprite positioned cleanly below badges & right of costs.
                             Positioned(
-                              right: isTabletCard ? 6 : 2,
-                              top: (usableArtH - artSize) * 0.48,
+                              right: rightInset,
+                              top: spriteTop,
                               child: PokemonSprite(
                                 dexId: card.dexId,
                                 nameZh: card.nameZh,
@@ -399,6 +427,8 @@ class BoardCardTile extends StatelessWidget {
         },
       ),
     );
+
+    return dimmed ? Opacity(opacity: 0.56, child: cardWidget) : cardWidget;
   }
 }
 
@@ -431,11 +461,11 @@ class _CardEvoHeaderBadge extends StatelessWidget {
         vertical: large ? 1.5 : 0.5,
       ),
       decoration: BoxDecoration(
-        color: met ? const Color(0xFF0A495C) : const Color(0xECFAF5E4),
+        color: met ? const Color(0xFFDCFCE7) : const Color(0xECFAF5E4),
         borderRadius: BorderRadius.circular(large ? 5 : 4),
         border: Border.all(
-          color: met ? AppPalette.cyanEvo : AppPalette.inkDark,
-          width: met ? 1.2 : 0.85,
+          color: met ? const Color(0xFF16A34A) : AppPalette.inkDark,
+          width: met ? 1.3 : 0.85,
         ),
       ),
       child: FittedBox(
@@ -443,12 +473,21 @@ class _CardEvoHeaderBadge extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (met && large)
+              const Padding(
+                padding: EdgeInsets.only(right: 2),
+                child: Icon(
+                  Icons.check_rounded,
+                  size: 12,
+                  color: Color(0xFF15803D),
+                ),
+              ),
             Text(
               '$requiredCount',
               style: TextStyle(
                 fontSize: large ? 12.5 : 9.5,
                 fontWeight: FontWeight.w900,
-                color: met ? AppPalette.cyanEvo : AppPalette.inkDark,
+                color: met ? const Color(0xFF15803D) : AppPalette.inkDark,
                 height: 1.0,
               ),
             ),
@@ -461,7 +500,7 @@ class _CardEvoHeaderBadge extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 10.5,
                   fontWeight: FontWeight.w900,
-                  color: met ? AppPalette.cyanEvo : AppPalette.inkMuted,
+                  color: met ? const Color(0xFF15803D) : AppPalette.inkMuted,
                   height: 1.0,
                 ),
               ),
@@ -479,8 +518,8 @@ class _CardEvoHeaderBadge extends StatelessWidget {
                 targetCard.nameZh,
                 style: TextStyle(
                   fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  color: met ? AppPalette.cardFace : AppPalette.inkDark,
+                  fontWeight: FontWeight.w900,
+                  color: met ? const Color(0xFF14532D) : AppPalette.inkDark,
                   height: 1.0,
                 ),
               ),
@@ -554,6 +593,7 @@ class SpecialCardTile extends StatelessWidget {
   final int deckRemaining;
   final bool isLegendary;
   final bool affordable;
+  final bool dimmed;
   final ColorVector? viewerBonuses;
   final VoidCallback? onTap;
 
@@ -563,6 +603,7 @@ class SpecialCardTile extends StatelessWidget {
     required this.deckRemaining,
     required this.isLegendary,
     required this.affordable,
+    this.dimmed = false,
     this.viewerBonuses,
     this.onTap,
   });
@@ -598,7 +639,7 @@ class SpecialCardTile extends StatelessWidget {
           (PayableToken.fromBallColor(col), c.cost.ofColor(col)),
     ];
 
-    return GestureDetector(
+    final cardWidget = GestureDetector(
       onTap: onTap,
       child: LayoutBuilder(
         builder: (context, box) {
@@ -789,6 +830,8 @@ class SpecialCardTile extends StatelessWidget {
         },
       ),
     );
+
+    return dimmed ? Opacity(opacity: 0.56, child: cardWidget) : cardWidget;
   }
 }
 
@@ -855,9 +898,9 @@ class DeckStubTile extends StatelessWidget {
             Text(
               '●' * stage,
               style: TextStyle(
-                fontSize: isWide ? 9.5 : 6.5,
+                fontSize: isWide ? 9.5 : 5.8,
                 color: AppPalette.cardFace,
-                letterSpacing: isWide ? 1.2 : 0.5,
+                letterSpacing: isWide ? 1.2 : 0.3,
                 height: 1.1,
               ),
             ),
@@ -880,20 +923,24 @@ class DeckStubTile extends StatelessWidget {
                 height: 1.0,
               ),
             ),
-            if (isWide && canReserve && remaining > 0) ...[
-              const SizedBox(height: 6),
+            if (canReserve && remaining > 0) ...[
+              SizedBox(height: isWide ? 6 : 3),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                decoration: BoxDecoration(
-                  color: Colors.black26,
-                  borderRadius: BorderRadius.circular(4),
+                padding: EdgeInsets.symmetric(
+                  horizontal: isWide ? 4 : 2.5,
+                  vertical: 1,
                 ),
-                child: const Text(
-                  '盲订',
+                decoration: BoxDecoration(
+                  color: Colors.black38,
+                  borderRadius: BorderRadius.circular(3.5),
+                ),
+                child: Text(
+                  isWide ? '盲订' : '订',
                   style: TextStyle(
-                    fontSize: 9.5,
+                    fontSize: isWide ? 9.5 : 8,
                     color: AppPalette.gold,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
+                    height: 1.0,
                   ),
                 ),
               ),

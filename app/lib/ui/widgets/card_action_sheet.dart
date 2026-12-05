@@ -9,6 +9,66 @@ import 'card_helpers.dart';
 import 'pokeball_widget.dart';
 import 'pokemon_sprite.dart';
 
+/// Confirmation dialog shown when the player attempts to reserve (扣牌) a card
+/// while 0 Master Balls remain in the public supply pool.
+/// Per official Splendor / Splendor: Pokémon rules, reserving is still legal,
+/// but grants no Master Ball — this prevents accidental mis-clicks.
+Future<bool> confirmReserveWithoutMasterBall(
+  BuildContext context, {
+  required String cardLabel,
+}) async {
+  final res = await showDialog<bool>(
+    context: context,
+    builder: (dialogCtx) => AlertDialog(
+      backgroundColor: AppPalette.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: AppPalette.gold, width: 1.6),
+      ),
+      title: const Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, color: AppPalette.gold, size: 22),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '当前已无剩余大师球',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+            ),
+          ),
+        ],
+      ),
+      content: Text(
+        '公共球池的大师球已用完。\n按官方规则你依然可以扣留「$cardLabel」（防止对手抢走），但本次不会获得大师球。\n\n确定依然要扣牌吗？',
+        style: const TextStyle(
+          fontSize: 13,
+          height: 1.5,
+          color: AppPalette.textSecondary,
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const Key('cancel_no_master_reserve_btn'),
+          onPressed: () => Navigator.of(dialogCtx).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const Key('confirm_no_master_reserve_btn'),
+          onPressed: () => Navigator.of(dialogCtx).pop(true),
+          style: FilledButton.styleFrom(
+            backgroundColor: AppPalette.gold,
+            foregroundColor: AppPalette.inkDark,
+          ),
+          child: const Text(
+            '确定依然扣牌',
+            style: TextStyle(fontWeight: FontWeight.w900),
+          ),
+        ),
+      ],
+    ),
+  );
+  return res ?? false;
+}
+
 Future<void> showCardActionSheet({
   required BuildContext context,
   required GameSessionController controller,
@@ -16,6 +76,7 @@ Future<void> showCardActionSheet({
   required bool fromReserved,
   required VoidCallback onBuy,
   VoidCallback? onReserve,
+  void Function(EvolveAction evo)? onEvolve,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -38,12 +99,28 @@ Future<void> showCardActionSheet({
             !game.awaitingDiscard &&
             !game.awaitingEvolve;
 
+        EvolveAction? matchingEvo;
+        if (stillPresent &&
+            controller.isMyTurn &&
+            game.awaitingEvolve &&
+            viewer != null) {
+          for (final evo in legalEvolutions(game, viewer)) {
+            if (evo.toCardId == card.id) {
+              matchingEvo = evo;
+              break;
+            }
+          }
+        }
+
         return _CardActionSheetContent(
           card: card,
           viewer: viewer,
           fromReserved: fromReserved,
           stillPresent: stillPresent,
           canActNow: canActNow,
+          awaitingDiscard: controller.isMyTurn && game.awaitingDiscard,
+          awaitingEvolve: controller.isMyTurn && game.awaitingEvolve,
+          matchingEvolution: matchingEvo,
           masterPoolRemaining: game.tokenPool.master,
           onBuy: () {
             Navigator.of(ctx).pop();
@@ -51,9 +128,23 @@ Future<void> showCardActionSheet({
           },
           onReserve: onReserve == null
               ? null
-              : () {
+              : () async {
+                  if (game.tokenPool.master <= 0) {
+                    final confirmed = await confirmReserveWithoutMasterBall(
+                      ctx,
+                      cardLabel: card.nameZh,
+                    );
+                    if (!confirmed || !ctx.mounted) return;
+                  }
+                  if (!ctx.mounted) return;
                   Navigator.of(ctx).pop();
                   onReserve();
+                },
+          onEvolve: (matchingEvo == null || onEvolve == null)
+              ? null
+              : () {
+                  Navigator.of(ctx).pop();
+                  onEvolve(matchingEvo!);
                 },
         );
       },
@@ -67,9 +158,13 @@ class _CardActionSheetContent extends StatelessWidget {
   final bool fromReserved;
   final bool stillPresent;
   final bool canActNow;
+  final bool awaitingDiscard;
+  final bool awaitingEvolve;
+  final EvolveAction? matchingEvolution;
   final int masterPoolRemaining;
   final VoidCallback onBuy;
   final VoidCallback? onReserve;
+  final VoidCallback? onEvolve;
 
   const _CardActionSheetContent({
     required this.card,
@@ -77,9 +172,13 @@ class _CardActionSheetContent extends StatelessWidget {
     required this.fromReserved,
     required this.stillPresent,
     required this.canActNow,
+    required this.awaitingDiscard,
+    required this.awaitingEvolve,
+    required this.matchingEvolution,
     required this.masterPoolRemaining,
     required this.onBuy,
     required this.onReserve,
+    required this.onEvolve,
   });
 
   String _stageLabel() => switch (card.kind) {
@@ -132,7 +231,7 @@ class _CardActionSheetContent extends StatelessWidget {
         viewer!.bonuses.meets(card.evolveCost!);
 
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -442,68 +541,101 @@ class _CardActionSheetContent extends StatelessWidget {
               ),
             ),
 
-            // Action Buttons.
+            // Action Buttons (supports direct one-tap Free Evolution during awaitingEvolve!).
             const SizedBox(height: 16),
-            Row(
-              children: [
-                if (!fromReserved) ...[
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: canReserveNow ? onReserve : null,
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        side: BorderSide(
-                          color: canReserveNow
-                              ? AppPalette.legendaryAccent
-                              : Colors.white24,
-                          width: 1.5,
-                        ),
-                      ),
-                      icon: const Icon(Icons.bookmark_add_outlined, size: 18),
-                      label: Text(
-                        card.kind != CardKind.normal
-                            ? '不可预订'
-                            : (viewer?.reserved.length ?? 0) >= maxReserved
-                                ? '预订已满(3/3)'
-                                : masterPoolRemaining > 0
-                                    ? '预订 (+1大师球)'
-                                    : '预订 (无大师球)',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                ],
-                Expanded(
-                  flex: 2,
-                  child: FilledButton.icon(
-                    onPressed: (canActNow && payment != null) ? onBuy : null,
+            if (matchingEvolution != null && onEvolve != null) ...[
+              Builder(
+                builder: (_) {
+                  final fromCard = cardById[matchingEvolution!.fromCardId];
+                  final netGain = fromCard != null
+                      ? card.points - fromCard.points
+                      : card.points;
+                  final gainText = netGain > 0 ? ' (净+$netGain分)' : '';
+                  return FilledButton.icon(
+                    key: const Key('sheet_free_evolve_btn'),
+                    onPressed: onEvolve,
                     style: FilledButton.styleFrom(
-                      backgroundColor: payment != null && payment.payment.master > 0
-                          ? AppPalette.gold
-                          : AppPalette.emerald,
+                      backgroundColor: AppPalette.cyanEvo,
                       foregroundColor: AppPalette.inkDark,
-                      disabledBackgroundColor: Colors.white12,
-                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
-                    icon: const Icon(Icons.catching_pokemon, size: 20),
+                    icon: const Icon(Icons.auto_awesome, size: 20),
                     label: Text(
-                      !stillPresent
-                          ? '该卡牌已离场'
-                          : !canActNow
-                              ? '等待你的回合'
-                              : payment != null
-                                  ? '捕捉 ${card.nameZh}'
-                                  : '宝可梦球不足',
+                      '${fromCard?.nameZh ?? ""} → 免费进化 ${card.nameZh}$gainText',
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
+                  );
+                },
+              ),
+            ] else
+              Row(
+                children: [
+                  if (!fromReserved) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: canReserveNow ? onReserve : null,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          side: BorderSide(
+                            color: canReserveNow
+                                ? AppPalette.legendaryAccent
+                                : Colors.white24,
+                            width: 1.5,
+                          ),
+                        ),
+                        icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                        label: Text(
+                          card.kind != CardKind.normal
+                              ? '不可预订'
+                              : (viewer?.reserved.length ?? 0) >= maxReserved
+                                  ? '预订已满(3/3)'
+                                  : masterPoolRemaining > 0
+                                      ? '预订 (+1大师球)'
+                                      : '预订 (无大师球)',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      onPressed: (canActNow && payment != null) ? onBuy : null,
+                      style: FilledButton.styleFrom(
+                        backgroundColor:
+                            payment != null && payment.payment.master > 0
+                                ? AppPalette.gold
+                                : AppPalette.emerald,
+                        foregroundColor: AppPalette.inkDark,
+                        disabledBackgroundColor: Colors.white12,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      icon: const Icon(Icons.catching_pokemon, size: 20),
+                      label: Text(
+                        !stillPresent
+                            ? '该卡牌已离场'
+                            : awaitingEvolve
+                                ? '请先完成或跳过免费进化'
+                                : awaitingDiscard
+                                    ? '请先弃回多余手球'
+                                    : !canActNow
+                                        ? '等待你的回合'
+                                        : payment != null
+                                            ? '捕捉 ${card.nameZh}'
+                                            : '宝可梦球不足',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
           ],
         ),
       ),

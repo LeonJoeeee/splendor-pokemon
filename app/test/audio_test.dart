@@ -182,7 +182,6 @@ void main() {
           // Viewer's turn -> SHOULD play myTurn cue!
           const TurnSwitchFx(nextPlayerIndex: 0, nextPlayerName: '小智'),
           const FinalRoundFx(triggeredByIndex: 0, triggeredByName: '小智'),
-          const VictoryFx(winnerIds: ['P0']),
         ],
         viewerIndex: 0,
       );
@@ -195,10 +194,31 @@ void main() {
           SfxCue.evolve.assetPath,
           SfxCue.myTurn.assetPath,
           SfxCue.finalRound.assetPath,
-          SfxCue.victory.assetPath,
         ]),
       );
       expect(mock.activeBgmPath, equals(BgmTrack.finalRound.assetPath));
+
+      // When VictoryFx fires in the same batch as BuyCardFx, Victory fanfare wins
+      // cleanly without being cut off by a competing buyCard fanfare.
+      mock.playedSfx.clear();
+      await audio.playEvents(
+        [
+          BuyCardFx(
+            actorIndex: 0,
+            card: normalCard,
+            boardSlot: const BoardSlotRef(PileKey.tier1, 0),
+            refillCard: null,
+            paidTokens: const [PayableToken.red],
+            pointsGained: normalCard.points,
+          ),
+          const VictoryFx(winnerIds: ['P0']),
+        ],
+        viewerIndex: 0,
+      );
+      expect(
+        mock.playedSfx.map((e) => e.$1).toList(),
+        equals([SfxCue.victory.assetPath]),
+      );
 
       await audio.resetForTest(NoopAudioBackend());
     });

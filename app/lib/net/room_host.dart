@@ -110,6 +110,40 @@ class RoomHost {
     _recentAckOrder.addAll(recentAcks.keys);
   }
 
+  Future<void> _mutationTail = Future<void>.value();
+
+  /// Serializes async state mutations + checkpoint writes so concurrent guest
+  /// messages can never interleave across `await _persistCheckpoint()`.
+  Future<T> _serialized<T>(Future<T> Function() fn) {
+    final completer = Completer<T>();
+    _mutationTail = _mutationTail.then((_) async {
+      try {
+        completer.complete(await fn());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  /// Updates the host's RTC UID (e.g. when restoring a LAN checkpoint onto Agora).
+  void setHostRtcUid(int? rtcUid) {
+    if (_seats.isNotEmpty) {
+      _seats[0] = _seats[0].copyWith(rtcUid: rtcUid);
+    }
+  }
+
+  /// Starts disconnect-grace timers and AI turn scheduling after transport binding.
+  void activateRestoredTimers() {
+    if (_disposed || !_started || _game == null || _game!.isGameOver) return;
+    for (var i = 1; i < _seats.length; i++) {
+      if (_seats[i].kind == SeatKind.human && !_seats[i].connected) {
+        _startDisconnectGrace(i);
+      }
+    }
+    _scheduleAutoIfNeeded();
+  }
+
   List<SeatSnapshot> get seats => List.unmodifiable(_seats);
   GameState? get game => _game;
   bool get started => _started;
@@ -144,6 +178,19 @@ class RoomHost {
   // ---- Lobby & seat management ----
 
   Future<ActionHandleResult> handleJoin({
+    required String clientId,
+    required String name,
+    required String reqId,
+    int? rtcUid,
+  }) =>
+      _serialized(() => _handleJoinSerialized(
+            clientId: clientId,
+            name: name,
+            reqId: reqId,
+            rtcUid: rtcUid,
+          ));
+
+  Future<ActionHandleResult> _handleJoinSerialized({
     required String clientId,
     required String name,
     required String reqId,
@@ -260,6 +307,12 @@ class RoomHost {
   Future<bool> setSeatAi(
     int seatIdx,
     AiDifficulty difficulty,
+  ) =>
+      _serialized(() => _setSeatAiSerialized(seatIdx, difficulty));
+
+  Future<bool> _setSeatAiSerialized(
+    int seatIdx,
+    AiDifficulty difficulty,
   ) async {
     if (_started || seatIdx <= 0 || seatIdx >= _seats.length) return false;
     final s = _seats[seatIdx];
@@ -277,7 +330,10 @@ class RoomHost {
     return true;
   }
 
-  Future<bool> clearSeat(int seatIdx) async {
+  Future<bool> clearSeat(int seatIdx) =>
+      _serialized(() => _clearSeatSerialized(seatIdx));
+
+  Future<bool> _clearSeatSerialized(int seatIdx) async {
     if (_started || seatIdx <= 0 || seatIdx >= _seats.length) return false;
     final s = _seats[seatIdx];
     if (s.kind == SeatKind.human && s.connected) return false;
@@ -293,7 +349,10 @@ class RoomHost {
     return true;
   }
 
-  Future<void> markClientDisconnected(String clientId) async {
+  Future<void> markClientDisconnected(String clientId) =>
+      _serialized(() => _markClientDisconnectedSerialized(clientId));
+
+  Future<void> _markClientDisconnectedSerialized(String clientId) async {
     final idx = seatIndexOfClient(clientId);
     if (idx == null || idx == 0) return; // Host seat never disconnects from itself.
     final s = _seats[idx];
@@ -316,7 +375,10 @@ class RoomHost {
     onBroadcastNeeded?.call();
   }
 
-  Future<bool> startGame({int? seed}) async {
+  Future<bool> startGame({int? seed}) =>
+      _serialized(() => _startGameSerialized(seed: seed));
+
+  Future<bool> _startGameSerialized({int? seed}) async {
     if (!canStart) return false;
     final active = activeSeats;
     final seeds = [
@@ -370,6 +432,19 @@ class RoomHost {
   /// (accepting arbitrary valid human discards), persists durable checkpoint
   /// BEFORE returning ACK, and schedules AI/auto turns.
   Future<ActionHandleResult> handleAction({
+    required String clientId,
+    required String reqId,
+    required int expectedVersion,
+    required GameAction action,
+  }) =>
+      _serialized(() => _handleActionLocked(
+            clientId: clientId,
+            reqId: reqId,
+            expectedVersion: expectedVersion,
+            action: action,
+          ));
+
+  Future<ActionHandleResult> _handleActionLocked({
     required String clientId,
     required String reqId,
     required int expectedVersion,
@@ -576,24 +651,53 @@ class RoomHost {
         ? await chooseAiMoveAsync(snapshot, difficulty: diff)
         : chooseAiMoveSync(snapshot, difficulty: diff);
 
-    if (_disposed || gen != _autoGen || _game == null || _game!.isGameOver) {
-      return;
-    }
-    // Re-check that the seat still requires auto-play (player may have reconnected).
-    if (!_shouldAutoActNow()) return;
+    final committed = await _serialized<bool>(() async {
+      if (_disposed || gen != _autoGen || _game == null || _game!.isGameOver) {
+        return false;
+      }
+      // Re-check that the seat still requires auto-play (player may have reconnected).
+      if (!_shouldAutoActNow()) return false;
 
-    if (action == null) {
-      _game = passTurn(_game!);
-      _lastBanner = '$actorName 无合法动作，已跳过';
-    } else {
-      _game = applyAction(_game!, action);
-      _lastBanner = _describeAction(actorName, action);
-    }
-    _version++;
-    await _persistCheckpoint();
+      final prevGame = _game;
+      final prevVersion = _version;
+      final prevBanner = _lastBanner;
+
+      if (action == null) {
+        _game = passTurn(_game!);
+        _lastBanner = '$actorName 无合法动作，已跳过';
+      } else {
+        _game = applyAction(_game!, action);
+        _lastBanner = _describeAction(actorName, action);
+      }
+      _version++;
+      try {
+        await _persistCheckpoint();
+        return true;
+      } catch (_) {
+        // On a live turn, roll back unpersisted mutation so state & checkpoint stay consistent.
+        // On game-over, if clearing the checkpoint threw, overwrite it with the finished state
+        // tombstone so tryRestoreFromCheckpoint rejects it on restart; only roll back if both fail.
+        if (_game != null && _game!.isGameOver && checkpointStore != null) {
+          try {
+            await checkpointStore!.save(toCheckpointJson());
+            return true;
+          } catch (_) {}
+        }
+        _game = prevGame;
+        _version = prevVersion;
+        _lastBanner = prevBanner;
+        return false;
+      }
+    });
     if (_disposed) return;
-    onBroadcastNeeded?.call();
-    _scheduleAutoIfNeeded();
+    if (committed) {
+      onBroadcastNeeded?.call();
+      _scheduleAutoIfNeeded();
+    } else if (gen == _autoGen && _shouldAutoActNow()) {
+      // Transient persistence failure: retry auto-step shortly instead of stalling.
+      _autoTimer?.cancel();
+      _autoTimer = Timer(const Duration(seconds: 2), () => _runAutoStep(gen));
+    }
   }
 
   // ---- View message builders ----
@@ -666,6 +770,7 @@ class RoomHost {
     Duration disconnectGrace = const Duration(seconds: 15),
     Duration? aiPaceDelay,
     bool useIsolateAi = true,
+    bool autoStartTimers = true,
   }) {
     try {
       final seats = [
@@ -674,6 +779,7 @@ class RoomHost {
       ];
       final rawGame = j['game'] as Map<String, dynamic>?;
       final game = rawGame != null ? decodeFullGameState(rawGame) : null;
+      if (game != null && game.isGameOver) return null;
       final acks = <String, Map<String, dynamic>>{};
       final rawAcks = j['recentAcks'] as Map<String, dynamic>?;
       if (rawAcks != null) {
@@ -709,13 +815,8 @@ class RoomHost {
         aiPaceDelay: aiPaceDelay,
         useIsolateAi: useIsolateAi,
       );
-      if (host._started && host._game != null && !host._game!.isGameOver) {
-        for (var i = 1; i < host._seats.length; i++) {
-          if (host._seats[i].kind == SeatKind.human && !host._seats[i].connected) {
-            host._startDisconnectGrace(i);
-          }
-        }
-        host._scheduleAutoIfNeeded();
+      if (autoStartTimers) {
+        host.activateRestoredTimers();
       }
       return host;
     } catch (_) {

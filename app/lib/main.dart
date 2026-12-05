@@ -36,8 +36,6 @@ Future<void> _applyOrientationPolicy(bool isTablet) {
         ? const [
             DeviceOrientation.landscapeLeft,
             DeviceOrientation.landscapeRight,
-            DeviceOrientation.portraitUp,
-            DeviceOrientation.portraitDown,
           ]
         : const [
             DeviceOrientation.portraitUp,
@@ -79,10 +77,19 @@ class SplendorPokemonApp extends StatefulWidget {
 class _SplendorPokemonAppState extends State<SplendorPokemonApp>
     with WidgetsBindingObserver {
   bool? _lastIsTablet;
+  late final AtomicFileStore _store;
+  late final SoloSaveRepository _saveRepo;
+  late final AppSettingsStore _settingsStore;
+  late final HostCheckpointStore _hostCheckpointStore;
 
   @override
   void initState() {
     super.initState();
+    _store = AtomicFileStore();
+    _saveRepo = widget.saveRepo ?? SoloSaveRepository(_store);
+    _settingsStore = widget.settingsStore ?? AppSettingsStore();
+    _hostCheckpointStore =
+        widget.hostCheckpointStore ?? HostCheckpointStore(_store);
     WidgetsBinding.instance.addObserver(this);
     _syncOrientationIfChanged();
   }
@@ -115,19 +122,14 @@ class _SplendorPokemonAppState extends State<SplendorPokemonApp>
 
   @override
   Widget build(BuildContext context) {
-    final store = AtomicFileStore();
-    final repo = widget.saveRepo ?? SoloSaveRepository(store);
-    final prefs = widget.settingsStore ?? AppSettingsStore();
-    final hostCp = widget.hostCheckpointStore ?? HostCheckpointStore(store);
-
     return MaterialApp(
       title: '璀璨宝石：宝可梦',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       home: HomeScreen(
-        saveRepo: repo,
-        settingsStore: prefs,
-        hostCheckpointStore: hostCp,
+        saveRepo: _saveRepo,
+        settingsStore: _settingsStore,
+        hostCheckpointStore: _hostCheckpointStore,
       ),
     );
   }

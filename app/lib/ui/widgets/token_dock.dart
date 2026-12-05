@@ -62,75 +62,139 @@ class PublicSupplyBank extends StatelessWidget {
         // Phone compact mode includes a sleek 30dp vertical "球池" tag on the left.
         final sideTagW = tabletConsoleMode ? 0.0 : 34.0;
         final ballSz = tabletConsoleMode
-            ? math.min(48.0, ((availW - 44.0) / 6.0).clamp(32.0, 48.0))
-            : math.min(44.0, ((availW - sideTagW - 32.0) / 6.0).clamp(32.0, 44.0));
+            ? (roomyTablet && showNames
+                ? math.min(56.0, ((availW - 36.0) / 6.0).clamp(36.0, 56.0))
+                : math.min(46.0, ((availW - 36.0) / 6.0).clamp(32.0, 46.0)))
+            : math.min(36.0, ((availW - sideTagW - 24.0) / 6.0).clamp(30.0, 36.0));
+
+        final bankStatusText = canPickBalls
+            ? '点球拿取（3异色 / 2同色余4+）'
+            : myTurn && game.awaitingDiscard
+                ? '请先在下方弃回多余手球'
+                : myTurn && game.awaitingEvolve
+                    ? '回合末进化阶段（本回合取球已结束）'
+                    : '等待对手行动';
+        final bankStatusColor = canPickBalls
+            ? AppPalette.emerald
+            : myTurn && game.awaitingDiscard
+                ? Colors.orangeAccent
+                : myTurn && game.awaitingEvolve
+                    ? AppPalette.cyanEvo
+                    : AppPalette.textSecondary;
+        final sideSubText = canPickBalls
+            ? '点取'
+            : myTurn && game.awaitingDiscard
+                ? '弃球'
+                : myTurn && game.awaitingEvolve
+                    ? '进化'
+                    : '等待';
 
         final ballsRow = Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
             for (final c in colorOrder)
-              KeyedSubtree(
-                key: anchors?.keyFor('bank_${c.key}'),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    PokeBallOrb(
-                      key: Key('supply_${c.key}'),
-                      token: PayableToken.fromBallColor(c),
-                      size: ballSz,
-                      count: pool.ofColor(c),
-                      selected: draft.contains(c),
-                      selectedBadge:
-                          draft.contains(c) ? (takeTwo ? 2 : 1) : null,
-                      enabled: canPickBalls,
-                      onTap: () {
-                        _haptic();
-                        unawaited(
-                          GameAudioManager.instance.playSfx(SfxCue.ballPick),
-                        );
-                        controller.toggleSupplyBall(c);
-                      },
-                    ),
-                    if (showNames) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        visualOfColor(c).ballTypeZh,
-                        style: const TextStyle(
-                          fontSize: 9.5,
-                          color: AppPalette.textSecondary,
-                          height: 1.0,
-                        ),
+              Expanded(
+                child: KeyedSubtree(
+                  key: anchors?.keyFor('bank_${c.key}'),
+                  child: GestureDetector(
+                    key: Key('supply_${c.key}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: canPickBalls
+                        ? () {
+                            _haptic();
+                            unawaited(
+                              GameAudioManager.instance.playSfx(SfxCue.ballPick),
+                            );
+                            controller.toggleSupplyBall(c);
+                          }
+                        : null,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: tabletConsoleMode ? 52.0 : 45.0,
                       ),
-                    ],
-                  ],
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          PokeBallOrb(
+                            token: PayableToken.fromBallColor(c),
+                            size: ballSz,
+                            count: pool.ofColor(c),
+                            selected: draft.contains(c),
+                            selectedBadge:
+                                draft.contains(c) ? (takeTwo ? 2 : 1) : null,
+                            enabled: canPickBalls,
+                          ),
+                          if (showNames) ...[
+                            const SizedBox(height: 3.5),
+                            Text(
+                              visualOfColor(c).ballTypeZh,
+                              style: TextStyle(
+                                fontSize: roomyTablet ? 10.5 : 9.0,
+                                fontWeight: FontWeight.w700,
+                                color: canPickBalls
+                                    ? const Color(0xFFCDE2D7)
+                                    : AppPalette.textSecondary,
+                                height: 1.0,
+                              ),
+                            ),
+                          ] else
+                            const SizedBox(height: 10.0),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            KeyedSubtree(
-              key: anchors?.keyFor('bank_master'),
-              child: Tooltip(
-                message: '大师球仅可通过预订普通卡获得',
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    PokeBallOrb(
-                      key: const Key('supply_master'),
-                      token: PayableToken.master,
-                      size: ballSz,
-                      count: pool.master,
-                      enabled: true,
+            Expanded(
+              child: KeyedSubtree(
+                key: anchors?.keyFor('bank_master'),
+                child: Tooltip(
+                  message: '大师球仅可通过预订普通卡获得',
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: tabletConsoleMode ? 52.0 : 45.0,
                     ),
-                    if (showNames) ...[
-                      const SizedBox(height: 3),
-                      const Text(
-                        '大师球',
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          color: AppPalette.legendaryAccent,
-                          height: 1.0,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        PokeBallOrb(
+                          key: const Key('supply_master'),
+                          token: PayableToken.master,
+                          size: ballSz,
+                          count: pool.master,
+                          enabled: canPickBalls,
                         ),
-                      ),
-                    ],
-                  ],
+                        if (showNames) ...[
+                          const SizedBox(height: 3.5),
+                          Text(
+                            '大师·订得',
+                            style: TextStyle(
+                              fontSize: roomyTablet ? 10.5 : 9.0,
+                              fontWeight: FontWeight.w700,
+                              color: canPickBalls
+                                  ? AppPalette.legendaryAccent
+                                  : AppPalette.textSecondary,
+                              height: 1.0,
+                            ),
+                          ),
+                        ] else ...[
+                          const SizedBox(height: 2.0),
+                          Text(
+                            '订得',
+                            style: TextStyle(
+                              fontSize: 8.0,
+                              fontWeight: FontWeight.w800,
+                              color: canPickBalls
+                                  ? AppPalette.legendaryAccent
+                                  : AppPalette.textSecondary,
+                              height: 1.0,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -242,7 +306,7 @@ class PublicSupplyBank extends StatelessWidget {
                     children: [
                       Icon(
                         Icons.catching_pokemon,
-                        size: 14,
+                        size: 13.5,
                         color: canPickBalls
                             ? AppPalette.emerald
                             : AppPalette.textSecondary,
@@ -259,21 +323,20 @@ class PublicSupplyBank extends StatelessWidget {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          canPickBalls ? '点球拿取（3异色 / 2同色余4+）' : '等待对手行动',
+                          bankStatusText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.end,
                           style: TextStyle(
                             fontSize: 10.5,
-                            color: canPickBalls
-                                ? AppPalette.emerald
-                                : AppPalette.textSecondary,
+                            fontWeight: FontWeight.w700,
+                            color: bankStatusColor,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  SizedBox(height: roomyTablet ? 7 : 5),
+                  SizedBox(height: roomyTablet ? 6 : 4),
                   ballsRow,
                 ] else
                   Row(
@@ -290,7 +353,7 @@ class PublicSupplyBank extends StatelessWidget {
                           border: Border.all(
                             color: canPickBalls
                                 ? AppPalette.emerald.withValues(alpha: 0.8)
-                                : AppPalette.borderSubtle,
+                                : bankStatusColor.withValues(alpha: 0.65),
                             width: 0.9,
                           ),
                         ),
@@ -310,17 +373,18 @@ class PublicSupplyBank extends StatelessWidget {
                             ),
                             const SizedBox(height: 1.5),
                             Text(
-                              canPickBalls ? '点取' : '公共',
-                              style: const TextStyle(
+                              sideSubText,
+                              style: TextStyle(
                                 fontSize: 8,
-                                color: AppPalette.textSecondary,
+                                fontWeight: FontWeight.w800,
+                                color: bankStatusColor,
                                 height: 1.05,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(width: 5),
+                      const SizedBox(width: 4),
                       Expanded(child: ballsRow),
                     ],
                   ),
@@ -377,22 +441,19 @@ class BottomTrainerDock extends StatelessWidget {
         final dockW = dockBox.maxWidth.isFinite ? dockBox.maxWidth : 400.0;
         final roomyTablet = tabletConsoleMode && dockW >= 360.0;
 
+        final inDiscardMode = myTurn && game.awaitingDiscard && viewer != null;
+        final inEvolveMode = myTurn && game.awaitingEvolve && viewer != null;
         Widget? phaseStrip;
-        if (myTurn && game.awaitingDiscard && viewer != null) {
-          phaseStrip = _DiscardStrip(
+        if (inDiscardMode) {
+          phaseStrip = _DiscardBanner(
             player: viewer,
             draft: controller.draftDiscard,
-            ballSize: roomyTablet ? 42.0 : 35.0,
-            onAdjust: (t, d) {
-              _haptic();
-              controller.adjustDiscard(t, d);
-            },
             onConfirm: () {
               _haptic();
               controller.confirmDiscard();
             },
           );
-        } else if (myTurn && game.awaitingEvolve && viewer != null) {
+        } else if (inEvolveMode) {
           final evos = legalEvolutions(game, viewer);
           phaseStrip = _EvolutionStrip(
             evolutions: evos,
@@ -407,6 +468,14 @@ class BottomTrainerDock extends StatelessWidget {
           );
         }
 
+        final dockBorderColor = inEvolveMode
+            ? AppPalette.cyanEvo
+            : inDiscardMode
+                ? Colors.orangeAccent
+                : myTurn
+                    ? AppPalette.gold
+                    : AppPalette.borderSubtle;
+
         return Container(
           key: const Key('personal_trainer_dock'),
           padding: EdgeInsets.fromLTRB(
@@ -418,11 +487,10 @@ class BottomTrainerDock extends StatelessWidget {
           decoration: tabletConsoleMode
               ? retroPanelDecoration(
                   color: const Color(0xF5142822),
-                  borderColor:
-                      myTurn ? AppPalette.gold : AppPalette.borderSubtle,
+                  borderColor: dockBorderColor,
                   borderWidth: myTurn ? 2.0 : 1.4,
                   radius: 10,
-                  glowColor: myTurn ? AppPalette.gold : null,
+                  glowColor: myTurn ? dockBorderColor : null,
                   hardShadowOffset: 2.5,
                 )
               : BoxDecoration(
@@ -431,7 +499,7 @@ class BottomTrainerDock extends StatelessWidget {
                       const BorderRadius.vertical(top: Radius.circular(11)),
                   border: Border(
                     top: BorderSide(
-                      color: myTurn ? AppPalette.gold : AppPalette.borderSubtle,
+                      color: dockBorderColor,
                       width: myTurn ? 2.0 : 1.4,
                     ),
                   ),
@@ -458,6 +526,13 @@ class BottomTrainerDock extends StatelessWidget {
                     isMyTurn: myTurn,
                     largeLayout: roomyTablet,
                     hideReservedPill: inlineReservedVisible,
+                    discardMode: inDiscardMode,
+                    evolveMode: inEvolveMode,
+                    draftDiscard: controller.draftDiscard,
+                    onAdjustDiscard: (t, delta) {
+                      _haptic();
+                      controller.adjustDiscard(t, delta);
+                    },
                     anchors: anchors,
                     localVideoPreview:
                         controller.localCameraOn ? localVideoPreview : null,
@@ -473,18 +548,16 @@ class BottomTrainerDock extends StatelessWidget {
   }
 }
 
-class _DiscardStrip extends StatelessWidget {
+/// Compact single-line Discard prompt bar. Actual ball tapping happens
+/// directly on the Hero bottom "手球" row below — ZERO duplicate ball row!
+class _DiscardBanner extends StatelessWidget {
   final PlayerState player;
   final TokenPool draft;
-  final double ballSize;
-  final void Function(PayableToken, int) onAdjust;
   final VoidCallback onConfirm;
 
-  const _DiscardStrip({
+  const _DiscardBanner({
     required this.player,
     required this.draft,
-    this.ballSize = 36.0,
-    required this.onAdjust,
     required this.onConfirm,
   });
 
@@ -494,77 +567,54 @@ class _DiscardStrip extends StatelessWidget {
     final remaining = excess - draft.total;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
       decoration: retroPanelDecoration(
-        color: const Color(0xFF33260F),
-        borderColor: AppPalette.gold,
+        color: const Color(0xFF3A280E),
+        borderColor: Colors.orangeAccent,
         borderWidth: 1.6,
-        radius: 7,
+        radius: 8,
         hardShadowOffset: 1.5,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: Row(
         children: [
-          Row(
-            children: [
-              const Icon(Icons.warning_amber_rounded,
-                  size: 16, color: AppPalette.gold),
-              const SizedBox(width: 5),
-              Expanded(
-                child: Text(
-                  remaining > 0
-                      ? '手球超限（${player.tokens.total}/10），请点击弃回 $remaining 颗'
-                      : '已选好 $excess 颗，点击确认弃回',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: AppPalette.gold,
-                  ),
-                ),
-              ),
-              FilledButton(
-                key: const Key('confirm_discard_btn'),
-                onPressed: remaining == 0 ? onConfirm : null,
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppPalette.gold,
-                  foregroundColor: AppPalette.inkDark,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  minimumSize: const Size(0, 28),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text(
-                  '确认弃回',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
-                ),
-              ),
-            ],
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 17,
+            color: Colors.orangeAccent,
           ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              for (final t in payableOrder)
-                if (player.tokens[t] > 0)
-                  GestureDetector(
-                    key: Key('discard_${t.key}'),
-                    onTap: () {
-                      if (remaining > 0 && draft[t] < player.tokens[t]) {
-                        onAdjust(t, 1);
-                      } else if (draft[t] > 0) {
-                        onAdjust(t, -1);
-                      }
-                    },
-                    onLongPress: draft[t] > 0 ? () => onAdjust(t, -1) : null,
-                    child: PokeBallOrb(
-                      token: t,
-                      size: ballSize,
-                      count: player.tokens[t] - draft[t],
-                      selected: draft[t] > 0,
-                      selectedBadge: draft[t] > 0 ? draft[t] : null,
-                    ),
-                  ),
-            ],
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              remaining > 0
+                  ? '手球超限（${player.tokens.total}/10）· 请点下方手球弃回 $remaining 颗'
+                  : '已选好弃回 $excess 颗，请确认',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFFFFDE8A),
+                height: 1.15,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          FilledButton(
+            key: const Key('confirm_discard_btn'),
+            onPressed: remaining == 0 ? onConfirm : null,
+            style: FilledButton.styleFrom(
+              backgroundColor: AppPalette.gold,
+              foregroundColor: AppPalette.inkDark,
+              disabledBackgroundColor: Colors.white12,
+              disabledForegroundColor: Colors.white38,
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              '确认弃回',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900),
+            ),
           ),
         ],
       ),
@@ -583,29 +633,167 @@ class _EvolutionStrip extends StatelessWidget {
     required this.onSkip,
   });
 
+  Widget _buildEvoButton(EvolveAction evo, int idx, {required bool fullWidth}) {
+    final fromCard = cardById[evo.fromCardId]!;
+    final toCard = cardById[evo.toCardId]!;
+    final netGain = toCard.points - fromCard.points;
+    final gainTag = netGain > 0 ? ' (净+$netGain分)' : '';
+
+    return GestureDetector(
+      key: Key('evolve_btn_$idx'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onEvolve(evo),
+      child: Container(
+        height: 48,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: AppPalette.cyanEvo.withValues(alpha: 0.22),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: AppPalette.cyanEvo,
+            width: 1.5,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
+          children: [
+            PokemonSprite(
+              dexId: fromCard.dexId,
+              nameZh: fromCard.nameZh,
+              accentColor: fromCard.bonus,
+              size: 30,
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 4),
+              child: Icon(
+                Icons.arrow_forward_rounded,
+                size: 15,
+                color: AppPalette.gold,
+              ),
+            ),
+            PokemonSprite(
+              dexId: toCard.dexId,
+              nameZh: toCard.nameZh,
+              accentColor: toCard.bonus,
+              size: 32,
+            ),
+            const SizedBox(width: 7),
+            if (fullWidth)
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${toCard.nameZh}$gainTag',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
+                        height: 1.1,
+                      ),
+                    ),
+                    Text(
+                      '${fromCard.nameZh} → 免费替换进化',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        color: AppPalette.cyanEvo,
+                        height: 1.1,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${toCard.nameZh}$gainTag',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                      height: 1.1,
+                    ),
+                  ),
+                  Text(
+                    '${fromCard.nameZh} → 免费替换进化',
+                    style: const TextStyle(
+                      fontSize: 9,
+                      color: AppPalette.cyanEvo,
+                      height: 1.1,
+                    ),
+                  ),
+                ],
+              ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppPalette.cyanEvo,
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '进化',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      color: AppPalette.inkDark,
+                      height: 1.0,
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 14,
+                    color: AppPalette.inkDark,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: retroPanelDecoration(
         color: const Color(0xFF0E3440),
         borderColor: AppPalette.cyanEvo,
         borderWidth: 1.8,
-        radius: 7,
+        radius: 8,
         glowColor: AppPalette.cyanEvo,
         hardShadowOffset: 1.5,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              const Icon(Icons.auto_awesome,
-                  size: 16, color: AppPalette.cyanEvo),
+              const Icon(
+                Icons.auto_awesome,
+                size: 16,
+                color: AppPalette.cyanEvo,
+              ),
               const SizedBox(width: 5),
               const Expanded(
                 child: Text(
                   '免费进化就绪！（回合末，不花宝可梦球）',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w900,
@@ -613,102 +801,44 @@ class _EvolutionStrip extends StatelessWidget {
                   ),
                 ),
               ),
-              TextButton(
+              const SizedBox(width: 6),
+              OutlinedButton(
                 key: const Key('skip_evolve_btn'),
                 onPressed: onSkip,
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: const Size(0, 26),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppPalette.cardFace,
+                  side: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.45),
+                    width: 1.1,
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  minimumSize: const Size(0, 30),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                  ),
                 ),
                 child: const Text(
-                  '跳过',
-                  style: TextStyle(fontSize: 11.5, color: Colors.white70),
+                  '跳过进化',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 5),
-          SizedBox(
-            height: 44,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: evolutions.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (_, idx) {
-                final evo = evolutions[idx];
-                final fromCard = cardById[evo.fromCardId]!;
-                final toCard = cardById[evo.toCardId]!;
-                return GestureDetector(
-                  key: Key('evolve_btn_$idx'),
-                  onTap: () => onEvolve(evo),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppPalette.cyanEvo.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(7),
-                      border: Border.all(
-                        color: AppPalette.cyanEvo,
-                        width: 1.2,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        PokemonSprite(
-                          dexId: fromCard.dexId,
-                          nameZh: fromCard.nameZh,
-                          accentColor: fromCard.bonus,
-                          size: 28,
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 4),
-                          child: Icon(
-                            Icons.arrow_forward_rounded,
-                            size: 14,
-                            color: AppPalette.gold,
-                          ),
-                        ),
-                        PokemonSprite(
-                          dexId: toCard.dexId,
-                          nameZh: toCard.nameZh,
-                          accentColor: toCard.bonus,
-                          size: 30,
-                        ),
-                        const SizedBox(width: 6),
-                        Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${toCard.nameZh} (+${toCard.points}分)',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                                height: 1.1,
-                              ),
-                            ),
-                            Text(
-                              '${fromCard.nameZh} → 免费进化',
-                              style: const TextStyle(
-                                fontSize: 9,
-                                color: AppPalette.cyanEvo,
-                                height: 1.1,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+          const SizedBox(height: 6),
+          if (evolutions.length == 1)
+            _buildEvoButton(evolutions.first, 0, fullWidth: true)
+          else
+            SizedBox(
+              height: 48,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: evolutions.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (_, idx) =>
+                    _buildEvoButton(evolutions[idx], idx, fullWidth: false),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -725,6 +855,10 @@ class _MyTrainerDashboard extends StatelessWidget {
   final bool isMyTurn;
   final bool largeLayout;
   final bool hideReservedPill;
+  final bool discardMode;
+  final bool evolveMode;
+  final TokenPool draftDiscard;
+  final void Function(PayableToken, int) onAdjustDiscard;
   final TableAnchorRegistry? anchors;
   final Widget? localVideoPreview;
   final VoidCallback onOpenReserved;
@@ -735,6 +869,10 @@ class _MyTrainerDashboard extends StatelessWidget {
     required this.isMyTurn,
     this.largeLayout = false,
     this.hideReservedPill = false,
+    this.discardMode = false,
+    this.evolveMode = false,
+    this.draftDiscard = TokenPool.zero,
+    required this.onAdjustDiscard,
     this.anchors,
     required this.localVideoPreview,
     required this.onOpenReserved,
@@ -746,21 +884,30 @@ class _MyTrainerDashboard extends StatelessWidget {
     final totalTokens = player.tokens.total;
     final nearLimit = totalTokens >= handLimit - 2;
     final overLimit = totalTokens > handLimit;
-    final row1H = largeLayout ? 28.0 : 24.0;
-    final row2H = largeLayout ? 22.0 : 19.0;
-    final labelW = largeLayout ? 36.0 : 30.0;
+    // First-Principles Hero Sizing: Personal Hand Balls ("手球") and Permanent
+    // Discounts ("折扣") are checked every turn and get generous visual prominence!
+    final screenH = MediaQuery.sizeOf(context).height;
+    final compactTablet = largeLayout && screenH < 660.0;
+    final compactPhone = !largeLayout && screenH < 720.0;
+    final row1H = largeLayout
+        ? (compactTablet ? 38.0 : 54.0)
+        : (compactPhone ? 30.0 : 38.0);
+    final row2H = largeLayout
+        ? (compactTablet ? 26.0 : 36.0)
+        : (compactPhone ? 22.0 : 27.0);
+    final labelW = largeLayout ? 40.0 : 32.0;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 1. Compact Trainer Header: Score + Hand-Ball Cap + Quick Drawer Pills.
+        // 1. Crisp Trainer Header: Score + Hand-Ball Cap + Quick Drawer Pills.
         Row(
           children: [
             if (localVideoPreview != null) ...[
               ClipOval(
                 child: SizedBox(
-                  width: largeLayout ? 30 : 24,
-                  height: largeLayout ? 30 : 24,
+                  width: largeLayout ? 32 : 24,
+                  height: largeLayout ? 32 : 24,
                   child: localVideoPreview!,
                 ),
               ),
@@ -769,15 +916,15 @@ class _MyTrainerDashboard extends StatelessWidget {
             // Score badge.
             Container(
               padding: EdgeInsets.symmetric(
-                horizontal: largeLayout ? 9 : 7,
-                vertical: largeLayout ? 3.5 : 2.5,
+                horizontal: largeLayout ? 10 : 8,
+                vertical: largeLayout ? 4 : 3,
               ),
               decoration: BoxDecoration(
-                color: AppPalette.gold.withValues(alpha: 0.18),
+                color: AppPalette.gold.withValues(alpha: 0.20),
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(
-                  color: AppPalette.gold.withValues(alpha: 0.85),
-                  width: 1.2,
+                  color: AppPalette.gold.withValues(alpha: 0.90),
+                  width: 1.3,
                 ),
               ),
               child: Row(
@@ -788,7 +935,7 @@ class _MyTrainerDashboard extends StatelessWidget {
                   Text(
                     '${player.points}',
                     style: TextStyle(
-                      fontSize: largeLayout ? 16 : 14,
+                      fontSize: largeLayout ? 18 : 15,
                       fontWeight: FontWeight.w900,
                       color: AppPalette.gold,
                       height: 1.0,
@@ -797,7 +944,7 @@ class _MyTrainerDashboard extends StatelessWidget {
                   Text(
                     '/$winThreshold分',
                     style: TextStyle(
-                      fontSize: largeLayout ? 10.5 : 9.5,
+                      fontSize: largeLayout ? 11.5 : 10,
                       fontWeight: FontWeight.w700,
                       color: AppPalette.textSecondary,
                       height: 1.0,
@@ -810,30 +957,30 @@ class _MyTrainerDashboard extends StatelessWidget {
             // Hand-ball total / 10-ball cap badge.
             Container(
               padding: EdgeInsets.symmetric(
-                horizontal: largeLayout ? 8 : 6,
-                vertical: largeLayout ? 3.5 : 2.5,
+                horizontal: largeLayout ? 9 : 7,
+                vertical: largeLayout ? 4 : 3,
               ),
               decoration: BoxDecoration(
                 color: overLimit
                     ? Colors.deepOrangeAccent.withValues(alpha: 0.24)
                     : nearLimit
-                        ? AppPalette.gold.withValues(alpha: 0.14)
+                        ? AppPalette.gold.withValues(alpha: 0.16)
                         : AppPalette.surface,
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(
                   color: overLimit
                       ? Colors.deepOrangeAccent
                       : nearLimit
-                          ? AppPalette.gold.withValues(alpha: 0.7)
+                          ? AppPalette.gold.withValues(alpha: 0.75)
                           : AppPalette.borderSubtle,
-                  width: 1.0,
+                  width: 1.1,
                 ),
               ),
               child: Text(
                 '手球 $totalTokens/$handLimit',
                 style: TextStyle(
-                  fontSize: largeLayout ? 11 : 10,
-                  fontWeight: FontWeight.w800,
+                  fontSize: largeLayout ? 12.5 : 10.5,
+                  fontWeight: FontWeight.w900,
                   color: overLimit
                       ? Colors.orangeAccent
                       : nearLimit
@@ -843,32 +990,50 @@ class _MyTrainerDashboard extends StatelessWidget {
                 ),
               ),
             ),
-            const Spacer(),
-            if (!hideReservedPill) ...[
-              KeyedSubtree(
-                key: anchors?.keyFor('my_reserved_tray'),
-                child: _HeaderActionPill(
-                  key: const Key('open_reserved_btn'),
-                  label: '预订 ${player.reserved.length}/$maxReserved',
-                  highlight: player.reserved.any((c) => canAfford(player, c)),
-                  large: largeLayout,
-                  onTap: onOpenReserved,
+            const SizedBox(width: 6),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!hideReservedPill) ...[
+                        KeyedSubtree(
+                          key: anchors?.keyFor('my_reserved_tray'),
+                          child: _HeaderActionPill(
+                            key: const Key('open_reserved_btn'),
+                            label: '预订 ${player.reserved.length}/$maxReserved',
+                            icon: largeLayout ? Icons.bookmark_rounded : null,
+                            highlight: !discardMode &&
+                                !evolveMode &&
+                                player.reserved.any((c) => canAfford(player, c)),
+                            large: largeLayout,
+                            onTap: onOpenReserved,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      _HeaderActionPill(
+                        key: const Key('open_team_btn'),
+                        label: '队伍 ${player.purchased.length}',
+                        icon: largeLayout ? Icons.catching_pokemon : null,
+                        highlight: false,
+                        large: largeLayout,
+                        onTap: onOpenTeam,
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(width: 5),
-            ],
-            _HeaderActionPill(
-              key: const Key('open_team_btn'),
-              label: '队伍 ${player.purchased.length}',
-              highlight: false,
-              large: largeLayout,
-              onTap: onOpenTeam,
             ),
           ],
         ),
-        SizedBox(height: largeLayout ? 7 : 5),
+        SizedBox(height: largeLayout ? (compactTablet ? 6 : 9) : 6),
 
-        // 2. Explicitly Labeled 2-Row Personal Resource Table ("手球" vs "折扣").
+        // 2. Hero 2-Row Personal Resource Table ("手球" vs "折扣").
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -883,38 +1048,38 @@ class _MyTrainerDashboard extends StatelessWidget {
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: AppPalette.surface,
-                      borderRadius: BorderRadius.circular(5),
+                      borderRadius: BorderRadius.circular(6),
                       border: Border.all(
                         color: AppPalette.borderSubtle,
-                        width: 0.8,
+                        width: 1.0,
                       ),
                     ),
                     child: Text(
                       '手球',
                       style: TextStyle(
-                        fontSize: largeLayout ? 10.5 : 9,
+                        fontSize: largeLayout ? 12 : 9.5,
                         fontWeight: FontWeight.w900,
                         color: AppPalette.cardFace,
                         height: 1.0,
                       ),
                     ),
                   ),
-                  const SizedBox(height: 3.5),
+                  SizedBox(height: largeLayout ? 5 : 4),
                   Container(
                     height: row2H,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: AppPalette.emerald.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(4.5),
+                      color: AppPalette.emerald.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(5.5),
                       border: Border.all(
-                        color: AppPalette.emerald.withValues(alpha: 0.45),
-                        width: 0.8,
+                        color: AppPalette.emerald.withValues(alpha: 0.55),
+                        width: 1.0,
                       ),
                     ),
                     child: Text(
                       '折扣',
                       style: TextStyle(
-                        fontSize: largeLayout ? 10.5 : 9,
+                        fontSize: largeLayout ? 12 : 9.5,
                         fontWeight: FontWeight.w900,
                         color: AppPalette.emerald,
                         height: 1.0,
@@ -924,39 +1089,74 @@ class _MyTrainerDashboard extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 5),
+            SizedBox(width: largeLayout ? 6 : 5),
             // 6 aligned color columns (Red / Blue / Black / Pink / Yellow / Master).
             Expanded(
-              child: Row(
-                children: [
-                  for (var i = 0; i < colorOrder.length; i++) ...[
-                    if (i > 0) SizedBox(width: largeLayout ? 5 : 3.5),
-                    Expanded(
-                      child: _PersonalColorColumn(
-                        token: PayableToken.fromBallColor(colorOrder[i]),
-                        tokens: player.tokens.ofColor(colorOrder[i]),
-                        bonus: player.bonuses[colorOrder[i]],
-                        row1Height: row1H,
-                        row2Height: row2H,
-                        large: largeLayout,
-                        orbAnchorKey:
-                            anchors?.keyFor('my_token_${colorOrder[i].key}'),
+              child: Builder(
+                builder: (_) {
+                  final excess = math.max(0, player.tokens.total - handLimit);
+                  final remainingDiscard = math.max(0, excess - draftDiscard.total);
+                  void handleDiscardTap(PayableToken tok, int held) {
+                    if (!discardMode || held <= 0) return;
+                    final sel = draftDiscard[tok];
+                    if (remainingDiscard > 0 && sel < held) {
+                      onAdjustDiscard(tok, 1);
+                    } else if (sel > 0) {
+                      onAdjustDiscard(tok, -1);
+                    }
+                  }
+
+                  return Row(
+                    children: [
+                      for (var i = 0; i < colorOrder.length; i++) ...[
+                        if (i > 0) SizedBox(width: largeLayout ? 6 : 4),
+                        Expanded(
+                          child: _PersonalColorColumn(
+                            token: PayableToken.fromBallColor(colorOrder[i]),
+                            tokens: player.tokens.ofColor(colorOrder[i]),
+                            bonus: player.bonuses[colorOrder[i]],
+                            row1Height: row1H,
+                            row2Height: row2H,
+                            large: largeLayout && !compactTablet,
+                            discardMode: discardMode,
+                            discardSelected: draftDiscard[
+                                PayableToken.fromBallColor(colorOrder[i])],
+                            onTapDiscard: () => handleDiscardTap(
+                              PayableToken.fromBallColor(colorOrder[i]),
+                              player.tokens.ofColor(colorOrder[i]),
+                            ),
+                            onLongPressDiscard: () => onAdjustDiscard(
+                              PayableToken.fromBallColor(colorOrder[i]),
+                              -1,
+                            ),
+                            orbAnchorKey:
+                                anchors?.keyFor('my_token_${colorOrder[i].key}'),
+                          ),
+                        ),
+                      ],
+                      SizedBox(width: largeLayout ? 6 : 4),
+                      Expanded(
+                        child: _PersonalColorColumn(
+                          token: PayableToken.master,
+                          tokens: player.tokens.master,
+                          bonus: null,
+                          row1Height: row1H,
+                          row2Height: row2H,
+                          large: largeLayout && !compactTablet,
+                          discardMode: discardMode,
+                          discardSelected: draftDiscard.master,
+                          onTapDiscard: () => handleDiscardTap(
+                            PayableToken.master,
+                            player.tokens.master,
+                          ),
+                          onLongPressDiscard: () =>
+                              onAdjustDiscard(PayableToken.master, -1),
+                          orbAnchorKey: anchors?.keyFor('my_token_master'),
+                        ),
                       ),
-                    ),
-                  ],
-                  SizedBox(width: largeLayout ? 5 : 3.5),
-                  Expanded(
-                    child: _PersonalColorColumn(
-                      token: PayableToken.master,
-                      tokens: player.tokens.master,
-                      bonus: null,
-                      row1Height: row1H,
-                      row2Height: row2H,
-                      large: largeLayout,
-                      orbAnchorKey: anchors?.keyFor('my_token_master'),
-                    ),
-                  ),
-                ],
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -973,6 +1173,10 @@ class _PersonalColorColumn extends StatelessWidget {
   final double row1Height;
   final double row2Height;
   final bool large;
+  final bool discardMode;
+  final int discardSelected;
+  final VoidCallback? onTapDiscard;
+  final VoidCallback? onLongPressDiscard;
   final Key? orbAnchorKey;
 
   const _PersonalColorColumn({
@@ -982,6 +1186,10 @@ class _PersonalColorColumn extends StatelessWidget {
     required this.row1Height,
     required this.row2Height,
     this.large = false,
+    this.discardMode = false,
+    this.discardSelected = 0,
+    this.onTapDiscard,
+    this.onLongPressDiscard,
     this.orbAnchorKey,
   });
 
@@ -989,105 +1197,197 @@ class _PersonalColorColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     final vis = visualOfToken(token);
     final hasTokens = tokens > 0;
+    final displayCount = discardMode ? math.max(0, tokens - discardSelected) : tokens;
+    final canTapToDiscard = discardMode && hasTokens;
     final hasBonus = bonus != null && bonus! > 0;
+    final isBlack = token == PayableToken.black;
+    final ballIconSz = (row1Height * 0.60).clamp(18.0, 33.0);
+    final countFontSz = large ? 20.0 : (row1Height >= 35.0 ? 15.5 : 13.0);
+    final bonusFontSz = bonus == null
+        ? (large ? 12.5 : 10.5)
+        : (large ? 15.5 : (row2Height >= 25.0 ? 12.5 : 10.5));
+
+    // Calm recessed tray styling when read-only (fixes affordance inversion vs. PublicSupplyBank);
+    // transforms into unmistakable interactive amber buttons during Discard phase!
+    final Color trayBg;
+    final Color trayBorder;
+    final double trayBorderW;
+    if (canTapToDiscard) {
+      trayBg = discardSelected > 0
+          ? const Color(0xFF4F2B10)
+          : const Color(0xFF2E2712);
+      trayBorder = discardSelected > 0
+          ? Colors.deepOrangeAccent
+          : Colors.orangeAccent;
+      trayBorderW = discardSelected > 0 ? 2.0 : 1.5;
+    } else if (hasTokens) {
+      trayBg = const Color(0xFF0C1C17);
+      trayBorder = vis.primary.withValues(alpha: isBlack ? 0.65 : 0.58);
+      trayBorderW = 1.1;
+    } else {
+      trayBg = Colors.white.withValues(alpha: 0.03);
+      trayBorder = Colors.white10;
+      trayBorderW = 0.8;
+    }
+
+    Widget handCell = Container(
+      key: orbAnchorKey,
+      height: row1Height,
+      padding: EdgeInsets.symmetric(horizontal: large ? 6 : 3.5),
+      decoration: BoxDecoration(
+        color: trayBg,
+        borderRadius: BorderRadius.circular(large ? 10 : 8),
+        border: Border.all(color: trayBorder, width: trayBorderW),
+        boxShadow: canTapToDiscard
+            ? [
+                BoxShadow(
+                  color: trayBorder.withValues(alpha: 0.34),
+                  blurRadius: 6,
+                ),
+              ]
+            : null,
+      ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Opacity(
+                    opacity: displayCount > 0 || hasTokens ? 1.0 : 0.32,
+                    child: MiniBallIcon(
+                      token: token,
+                      size: ballIconSz,
+                      withHalo: hasTokens,
+                    ),
+                  ),
+                  SizedBox(width: large ? 5 : 3),
+                  Text(
+                    '$displayCount',
+                    style: TextStyle(
+                      fontSize: countFontSz,
+                      fontWeight: FontWeight.w900,
+                      color: discardSelected > 0
+                          ? Colors.orangeAccent
+                          : hasTokens
+                              ? AppPalette.cardFace
+                              : Colors.white30,
+                      height: 1.0,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // Crisp "百搭" badge ONLY on large 54dp tablet cells (top-right, clear of numeral);
+          // omitted on compact phone cells where the purple Master Ball icon is already unmistakable.
+          if (bonus == null && large && !canTapToDiscard)
+            Positioned(
+              right: 3,
+              top: 2,
+              child: Text(
+                '百搭',
+                style: TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppPalette.legendaryAccent.withValues(alpha: 0.85),
+                  height: 1.0,
+                ),
+              ),
+            ),
+          // Interactive discard count badge (-1, -2...) on top-right when selected!
+          if (discardSelected > 0)
+            Positioned(
+              right: -3,
+              top: -4,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: Colors.deepOrangeAccent,
+                  borderRadius: BorderRadius.circular(5),
+                  border: Border.all(color: AppPalette.inkDark, width: 1.0),
+                ),
+                child: Text(
+                  '-$discardSelected',
+                  style: TextStyle(
+                    fontSize: large ? 10 : 8.5,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                    height: 1.0,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    if (canTapToDiscard) {
+      handCell = GestureDetector(
+        key: Key('discard_${token.key}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTapDiscard,
+        onLongPress: discardSelected > 0 ? onLongPressDiscard : null,
+        child: handCell,
+      );
+    }
+
+    // Brighten active Black (Ultra Ball) discount chip so it never blends into inactive "0"!
+    final Color bonusFill = hasBonus
+        ? (isBlack
+            ? const Color(0xFF394659)
+            : Color.alphaBlend(
+                vis.dark.withValues(alpha: 0.88),
+                AppPalette.bgDeep,
+              ))
+        : Colors.white.withValues(alpha: 0.04);
+    final Color bonusBorder = hasBonus
+        ? (isBlack ? const Color(0xFFCBD5E1) : vis.light.withValues(alpha: 0.92))
+        : Colors.white12;
+    final Color bonusStripe = hasBonus
+        ? (isBlack ? const Color(0xFFE8C547) : vis.primary)
+        : vis.primary.withValues(alpha: 0.24);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Row 1 ("手球"): Authentic mini Pokéball icon + bold token count (keyed for FX landing!).
-        Container(
-          key: orbAnchorKey,
-          height: row1Height,
-          padding: EdgeInsets.symmetric(horizontal: large ? 5 : 3),
-          decoration: BoxDecoration(
-            color: hasTokens
-                ? Color.alphaBlend(
-                    vis.primary.withValues(alpha: 0.28),
-                    AppPalette.surface,
-                  )
-                : Colors.white.withValues(alpha: 0.04),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: hasTokens
-                  ? vis.light.withValues(alpha: 0.92)
-                  : Colors.white12,
-              width: hasTokens ? 1.3 : 0.8,
-            ),
-          ),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Opacity(
-                  opacity: hasTokens ? 1.0 : 0.42,
-                  child: MiniBallIcon(
-                    token: token,
-                    size: large ? 17.5 : 14.0,
-                    withHalo: hasTokens,
-                  ),
-                ),
-                SizedBox(width: large ? 4 : 2.5),
-                Text(
-                  '$tokens',
-                  style: TextStyle(
-                    fontSize: large ? 14 : 12,
-                    fontWeight: FontWeight.w900,
-                    color: hasTokens ? AppPalette.cardFace : Colors.white38,
-                    height: 1.0,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 3.5),
-        // Row 2 ("折扣"): Mini card-topped rectangular chip mirroring physical bonus cards!
+        // Row 1 ("手球"): Recessed personal tray (becomes interactive amber tap button during discard!).
+        handCell,
+        SizedBox(height: large ? 5 : 4),
+        // Row 2 ("折扣"): Chunky physical mini-card discount badge!
         Container(
           height: row2Height,
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            color: hasBonus
-                ? Color.alphaBlend(
-                    vis.dark.withValues(alpha: 0.85),
-                    AppPalette.bgDeep,
-                  )
-                : Colors.white.withValues(alpha: 0.04),
-            borderRadius: BorderRadius.circular(4.5),
+            color: bonusFill,
+            borderRadius: BorderRadius.circular(large ? 7 : 5.5),
             border: Border.all(
-              color: hasBonus
-                  ? vis.light.withValues(alpha: 0.85)
-                  : Colors.white12,
-              width: hasBonus ? 1.1 : 0.8,
+              color: bonusBorder,
+              width: hasBonus ? 1.4 : 0.9,
             ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Miniature card color header stripe when permanent discount > 0.
               if (bonus != null)
                 Container(
-                  height: 3.0,
-                  color: hasBonus
-                      ? vis.primary
-                      : vis.primary.withValues(alpha: 0.22),
+                  height: large ? 5.5 : 4.0,
+                  color: bonusStripe,
                 ),
               Expanded(
                 child: Center(
                   child: Text(
-                    bonus == null ? '百搭' : (hasBonus ? '+$bonus' : '0'),
+                    bonus == null ? '—' : (hasBonus ? '+$bonus' : '0'),
                     style: TextStyle(
-                      fontSize: bonus == null
-                          ? (large ? 9.5 : 8.5)
-                          : (large ? 11 : 9.5),
+                      fontSize: bonusFontSz,
                       fontWeight: FontWeight.w900,
                       color: hasBonus
                           ? AppPalette.cardFace
-                          : bonus == null
-                              ? AppPalette.legendaryAccent
-                                  .withValues(alpha: 0.72)
-                              : Colors.white30,
+                          : Colors.white30,
                       height: 1.0,
                     ),
                   ),
@@ -1103,6 +1403,7 @@ class _PersonalColorColumn extends StatelessWidget {
 
 class _HeaderActionPill extends StatelessWidget {
   final String label;
+  final IconData? icon;
   final bool highlight;
   final bool large;
   final VoidCallback onTap;
@@ -1110,6 +1411,7 @@ class _HeaderActionPill extends StatelessWidget {
   const _HeaderActionPill({
     super.key,
     required this.label,
+    this.icon,
     required this.highlight,
     this.large = false,
     required this.onTap,
@@ -1118,31 +1420,52 @@ class _HeaderActionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Container(
+        height: large ? 32 : 28,
         padding: EdgeInsets.symmetric(
-          horizontal: large ? 10 : 8,
-          vertical: large ? 4 : 3,
+          horizontal: large ? 10 : 6.5,
         ),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: highlight
               ? AppPalette.emerald.withValues(alpha: 0.24)
               : AppPalette.surfaceElevated,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(7),
           border: Border.all(
-            color: highlight ? AppPalette.emerald : AppPalette.borderSubtle,
-            width: highlight ? 1.4 : 1.0,
+            color: highlight
+                ? AppPalette.emerald
+                : AppPalette.gold.withValues(alpha: 0.42),
+            width: highlight ? 1.5 : 1.1,
           ),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: large ? 11.5 : 10.5,
-            fontWeight: FontWeight.w800,
-            color: highlight ? AppPalette.emerald : AppPalette.textPrimary,
-            height: 1.05,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(
+                icon,
+                size: large ? 13.5 : 11,
+                color: highlight ? AppPalette.emerald : AppPalette.gold,
+              ),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: large ? 12 : 10,
+                fontWeight: FontWeight.w900,
+                color: highlight ? AppPalette.emerald : AppPalette.textPrimary,
+                height: 1.05,
+              ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: large ? 15 : 13,
+              color: highlight ? AppPalette.emerald : AppPalette.textSecondary,
+            ),
+          ],
         ),
       ),
     );

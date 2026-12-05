@@ -329,9 +329,11 @@ List<TableFxEvent> detectTableTransition(
     }
   }
 
-  // 5. Final-round trigger banner (first time crossing 18 points).
+  // 5. Final-round trigger banner (first time crossing 18 points, unless the
+  //    last player in the round ended the match on this exact same move).
   if (prev.endTriggeredByPlayerIndex == null &&
-      next.endTriggeredByPlayerIndex != null) {
+      next.endTriggeredByPlayerIndex != null &&
+      !next.isGameOver) {
     final trigIdx = next.endTriggeredByPlayerIndex!;
     events.add(FinalRoundFx(
       triggeredByIndex: trigIdx,

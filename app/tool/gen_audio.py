@@ -707,11 +707,103 @@ def build_sfx_assets() -> dict[str, np.ndarray]:
     return assets
 
 
+def build_bgm_table_mid() -> np.ndarray:
+    """Mid-game rival escalation 8-bit theme (D minor / F major, 144 BPM, 16 bars = ~26.7s).
+
+    Bridges the relaxed opening table groove (0-6 VP) and the intense Champion Battle
+    climax (12+ VP) with driving syncopated square leads, counter-arps, and crisp drums.
+    """
+    bpm = 144.0
+    e = 60.0 / bpm / 2.0  # eighth note
+    total_e = 128  # 16 bars of 4/4
+    buf = np.zeros(int(round(total_e * e * SR_BGM)), dtype=np.float64)
+    rng = np.random.default_rng(1999)
+
+    # Dm -> Bb -> C -> A7 | Dm -> F -> Gm -> A7 | Bb -> C -> Dm -> F | Gm -> Bb -> A7 -> A7
+    chords = [
+        [62, 65, 69], [58, 62, 65], [60, 64, 67], [57, 61, 64],
+        [62, 65, 69], [65, 69, 72], [67, 70, 74], [57, 61, 64],
+        [58, 62, 65], [60, 64, 67], [62, 65, 69], [65, 69, 72],
+        [67, 70, 74], [58, 62, 65], [57, 61, 64], [57, 61, 67],
+    ]
+    basses = [50, 46, 48, 45, 50, 53, 55, 45, 46, 48, 50, 53, 55, 46, 45, 45]
+
+    for bar in range(16):
+        t0 = bar * 8 * e
+        broot = basses[bar]
+        ch = chords[bar]
+        # Driving octave-pumping 8-bit wave bass
+        for step in range(8):
+            st = t0 + step * e
+            note = broot + (12 if step % 2 == 1 else 0)
+            if step == 7 and bar % 4 == 3:
+                note = broot + 7
+            add_gb_note(buf, SR_BGM, st, e * 0.85, note, 0.25, channel="wave")
+
+        # Energetic 16th-note pulse12 harmonic arpeggio
+        add_arp_chord(buf, SR_BGM, t0, 8 * e, ch, 0.085, step_sec=e * 0.5, channel="pulse12")
+
+        # Upbeat gym-rival drum pattern (kick-hat-snare-hat with fills on bar 7 & 15)
+        for step in range(8):
+            st = t0 + step * e
+            if step in (0, 3, 4):
+                add_gb_drum(buf, SR_BGM, st, "kick", 0.27, rng)
+            if step in (2, 6):
+                add_gb_drum(buf, SR_BGM, st, "snare", 0.23, rng)
+            if step % 2 == 1:
+                add_gb_drum(buf, SR_BGM, st, "hat", 0.14, rng)
+        if bar in (7, 15):
+            for s in (5, 6, 7):
+                add_gb_drum(buf, SR_BGM, t0 + s * e, "snare", 0.22 + 0.03 * (s - 5), rng)
+
+    # Catchy rising hero-rival square melody across 16 bars (pos_in_eighths, dur_in_eighths, midi)
+    melody = [
+        # Bars 0-3
+        (0, 1.5, 74), (1.5, 1.5, 77), (3, 1, 76), (4, 2, 74), (6, 2, 72),
+        (8, 1.5, 70), (9.5, 1.5, 74), (11, 1, 72), (12, 2, 70), (14, 2, 69),
+        (16, 1.5, 72), (17.5, 1.5, 76), (19, 1, 74), (20, 2, 72), (22, 2, 74),
+        (24, 3, 73), (27, 1, 74), (28, 2, 76), (30, 2, 73),
+        # Bars 4-7
+        (32, 1.5, 74), (33.5, 1.5, 77), (35, 1, 81), (36, 2, 79), (38, 2, 77),
+        (40, 2, 81), (42, 1, 79), (43, 1, 77), (44, 2, 76), (46, 2, 77),
+        (48, 1.5, 79), (49.5, 1.5, 82), (51, 1, 81), (52, 2, 79), (54, 2, 77),
+        (56, 4, 76), (60, 2, 73), (62, 2, 76),
+        # Bars 8-11 (Bridge lift!)
+        (64, 2, 82), (66, 1, 81), (67, 1, 79), (68, 2, 77), (70, 2, 74),
+        (72, 2, 79), (74, 1, 77), (75, 1, 76), (76, 2, 72), (78, 2, 76),
+        (80, 1.5, 77), (81.5, 1.5, 81), (83, 1, 79), (84, 2, 77), (86, 2, 74),
+        (88, 2, 81), (90, 2, 84), (92, 2, 81), (94, 2, 77),
+        # Bars 12-15 (Resolution turnaround)
+        (96, 1.5, 79), (97.5, 1.5, 82), (99, 1, 81), (100, 2, 79), (102, 2, 77),
+        (104, 2, 74), (106, 2, 77), (108, 2, 79), (110, 2, 77),
+        (112, 2, 76), (114, 1, 77), (115, 1, 79), (116, 2, 81), (118, 2, 79),
+        (120, 3, 76), (123, 1, 74), (124, 2, 73), (126, 2, 76),
+    ]
+    for pos, dur, m in melody:
+        add_gb_note(
+            buf,
+            SR_BGM,
+            pos * e,
+            dur * e * 0.92,
+            m,
+            0.27,
+            channel="pulse50",
+            sustain=0.52,
+            vibrato=(dur >= 2.5),
+        )
+        # Subtle lower-third/fifth pulse25 harmony on strong accents
+        if pos % 4 == 0:
+            add_gb_note(buf, SR_BGM, pos * e, dur * e * 0.85, m - 5, 0.11, channel="pulse25", sustain=0.40)
+
+    return buf
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     bgms = {
         "bgm_lobby.ogg": build_bgm_lobby(),
         "bgm_table.ogg": build_bgm_table(),
+        "bgm_table_mid.ogg": build_bgm_table_mid(),
         "bgm_final_round.ogg": build_bgm_final_round(),
     }
     total_bytes = 0
