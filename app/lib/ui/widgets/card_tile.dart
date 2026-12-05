@@ -1,11 +1,13 @@
-// Real-card-faithful Pokémon card tile with GBA/Retro tabletop polish:
+// Real-card-faithful Pokémon card tile with responsive phone + 13.3" tablet scaling:
 // - Full-color bonus top header band with omitted 0-VP, real Evolution Ribbon
-//   (exact permanent discount count + ball icon + target evolution sprite),
-//   and 1 or 2 authentic Pokéball bonus icons.
+//   (exact permanent discount count + ball icon + target evolution sprite, plus
+//   target Chinese name on wide tablet cards), and 1 or 2 authentic Pokéball icons.
 // - Pastel color-tinted archival body with bottom-left vertical cost column
-//   and generous right-side Pokémon artwork + crisp nameplate.
+//   (FittedBox-protected against 4-color clipping) and generous right-side sprite.
 // - First-principles visual hierarchy distinguishing Free Evolution Target (cyan),
 //   Direct Affordable (emerald, no Master Ball), and Master-Assisted Affordable (gold).
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../engine/types.dart';
@@ -101,283 +103,339 @@ class BoardCardTile extends StatelessWidget {
 
     return GestureDetector(
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              AppPalette.cardFace,
-              bonusVis.cardTint,
-            ],
-          ),
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(color: borderColor, width: borderWidth),
-          boxShadow: [
-            const BoxShadow(
-              color: Color(0x99060E0B),
-              offset: Offset(0, 2.2),
-              blurRadius: 0,
+      child: LayoutBuilder(
+        builder: (context, outer) {
+          final tileW = outer.maxWidth.isFinite ? outer.maxWidth : 90.0;
+          final tileH = outer.maxHeight.isFinite ? outer.maxHeight : 124.0;
+          final isTabletCard = tileW >= 122.0 && tileH >= 150.0;
+          final scale = isTabletCard
+              ? (tileW / 100.0).clamp(1.18, 1.78)
+              : 1.0;
+
+          final radius = isTabletCard ? 10.0 : 7.0;
+          final headerH = isTabletCard ? (18.0 * scale).clamp(24.0, 31.0) : 20.0;
+          final vpFont = isTabletCard ? (12.8 * scale).clamp(16.0, 22.0) : 13.5;
+          final bonusBallSz =
+              isTabletCard ? (12.0 * scale).clamp(15.0, 20.0) : 12.5;
+          final nameBarH =
+              isTabletCard ? (13.5 * scale).clamp(18.0, 24.0) : 13.0;
+          final showEvoTargetName = tileW >= 146.0;
+
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  AppPalette.cardFace,
+                  bonusVis.cardTint,
+                ],
+              ),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(
+                color: borderColor,
+                width: isTabletCard ? borderWidth + 0.3 : borderWidth,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0x99060E0B),
+                  offset: Offset(0, isTabletCard ? 3.2 : 2.2),
+                  blurRadius: 0,
+                ),
+                if (glowColor != null)
+                  BoxShadow(
+                    color: glowColor.withValues(alpha: 0.42),
+                    blurRadius: isTabletCard ? 10 : 7,
+                    spreadRadius: 0.4,
+                  ),
+              ],
             ),
-            if (glowColor != null)
-              BoxShadow(
-                color: glowColor.withValues(alpha: 0.42),
-                blurRadius: 7,
-                spreadRadius: 0.4,
-              ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(5.2),
-          child: Column(
-            children: [
-              // 1. Authentic physical top colored header band:
-              //    [VP numeral (hidden if 0)]  [Evolution Ribbon]  [Bonus Ball(s)]
-              Container(
-                height: 20,
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [bonusVis.light, bonusVis.primary],
-                  ),
-                  border: const Border(
-                    bottom: BorderSide(color: Color(0xAA19221F), width: 1.0),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    // Top-left VP numeral (omitted when 0 just like real physical cards!).
-                    if (card.points > 0)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 2),
-                        child: Text(
-                          '${card.points}',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                            height: 1.0,
-                            shadows: const [
-                              Shadow(
-                                color: AppPalette.inkDark,
-                                offset: Offset(1, 1),
-                              ),
-                              Shadow(
-                                color: AppPalette.inkDark,
-                                offset: Offset(-0.7, -0.7),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    // Top-center Evolution Ribbon (exact count + ball + target mini sprite).
-                    Expanded(
-                      child: (evoReq != null && evoTarget != null)
-                          ? Center(
-                              child: _CardEvoHeaderBadge(
-                                requiredColor: evoReq.$1,
-                                requiredCount: evoReq.$2,
-                                targetCard: evoTarget,
-                                met: evoReqMet,
-                              ),
-                            )
-                          : const SizedBox.shrink(),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(math.max(2.0, radius - 1.8)),
+              child: Column(
+                children: [
+                  // 1. Authentic physical top colored header band:
+                  //    [VP numeral (hidden if 0)]  [Evolution Ribbon]  [Bonus Ball(s)]
+                  Container(
+                    height: headerH,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isTabletCard ? 6 : 3,
                     ),
-                    // Top-right authentic bonus ball icon(s).
-                    for (var i = 0; i < card.bonusAmount; i++) ...[
-                      if (i > 0) const SizedBox(width: 1),
-                      MiniBallIcon.fromColor(
-                        card.bonus,
-                        size: 12.5,
-                        withHalo: true,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [bonusVis.light, bonusVis.primary],
                       ),
-                    ],
-                  ],
-                ),
-              ),
-
-              // 2. Card body: Bottom-left vertical cost column + right artwork + nameplate + buy tag.
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, box) {
-                    final bodyH = box.maxHeight;
-                    final bodyW = box.maxWidth;
-                    final tight = bodyH < 72 || bodyW < 74;
-                    final artSize = (bodyH * (tight ? 0.56 : 0.62))
-                        .clamp(24.0, (bodyW * 0.62).clamp(26.0, 56.0));
-                    final costRowH = (bodyH / (costs.length + 1.3))
-                        .clamp(11.0, tight ? 13.0 : 14.5);
-
-                    return Stack(
-                      clipBehavior: Clip.hardEdge,
+                      border: const Border(
+                        bottom:
+                            BorderSide(color: Color(0xAA19221F), width: 1.0),
+                      ),
+                    ),
+                    child: Row(
                       children: [
-                        // Subtle retro circular emblem behind Pokémon artwork.
-                        Positioned(
-                          right: 3,
-                          top: (bodyH - artSize) * 0.34,
-                          child: Container(
-                            width: artSize * 0.94,
-                            height: artSize * 0.94,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: bonusVis.primary.withValues(alpha: 0.09),
-                            ),
-                          ),
-                        ),
-
-                        // Pokémon sprite positioned cleanly right-of-center so costs never overlap.
-                        Positioned(
-                          right: 2,
-                          top: ((bodyH - 14) - artSize) * 0.44,
-                          child: PokemonSprite(
-                            dexId: card.dexId,
-                            nameZh: card.nameZh,
-                            accentColor: card.bonus,
-                            size: artSize,
-                          ),
-                        ),
-
-                        // Bottom-left vertical cost column (authentic physical card placement!).
-                        // Bounded by top/bottom + FittedBox(scaleDown) so 4-color cards NEVER
-                        // clip a required cost chip even on compact 72dp rows.
-                        Positioned(
-                          left: 2.5,
-                          top: 2,
-                          bottom: 13.5,
-                          child: Align(
-                            alignment: Alignment.bottomLeft,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.bottomLeft,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  for (var i = 0; i < costs.length; i++) ...[
-                                    if (i > 0) const SizedBox(height: 1.5),
-                                    _VerticalCostChip(
-                                      token: costs[i].$1,
-                                      amount: costs[i].$2,
-                                      height: costRowH,
-                                      covered: viewerBonuses != null &&
-                                          costs[i].$1.asBallColor != null &&
-                                          viewerBonuses![
-                                                  costs[i].$1.asBallColor!] >=
-                                              costs[i].$2,
-                                    ),
-                                  ],
+                        // Top-left VP numeral (omitted when 0 just like real physical cards!).
+                        if (card.points > 0)
+                          Padding(
+                            padding:
+                                EdgeInsets.only(right: isTabletCard ? 5 : 2),
+                            child: Text(
+                              '${card.points}',
+                              style: TextStyle(
+                                fontSize: vpFont,
+                                fontWeight: FontWeight.w900,
+                                color: Colors.white,
+                                height: 1.0,
+                                shadows: const [
+                                  Shadow(
+                                    color: AppPalette.inkDark,
+                                    offset: Offset(1, 1),
+                                  ),
+                                  Shadow(
+                                    color: AppPalette.inkDark,
+                                    offset: Offset(-0.7, -0.7),
+                                  ),
                                 ],
                               ),
                             ),
                           ),
+                        // Top-center Evolution Ribbon.
+                        Expanded(
+                          child: (evoReq != null && evoTarget != null)
+                              ? Center(
+                                  child: _CardEvoHeaderBadge(
+                                    requiredColor: evoReq.$1,
+                                    requiredCount: evoReq.$2,
+                                    targetCard: evoTarget,
+                                    met: evoReqMet,
+                                    large: isTabletCard,
+                                    showTargetName: showEvoTargetName,
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
                         ),
-
-                        // First-principles instant status corner tag (可捕 / 大师 / 进化↑).
-                        if (actionBadgeText != null)
-                          Positioned(
-                            top: 2,
-                            right: 2,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 3.5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: actionBadgeBg,
-                                borderRadius: BorderRadius.circular(3.5),
-                                border: Border.all(
-                                  color: AppPalette.inkDark,
-                                  width: 0.9,
-                                ),
-                              ),
-                              child: Text(
-                                actionBadgeText,
-                                style: TextStyle(
-                                  fontSize: tight ? 7.5 : 8.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: actionBadgeFg,
-                                  height: 1.0,
-                                ),
-                              ),
-                            ),
+                        // Top-right authentic bonus ball icon(s).
+                        for (var i = 0; i < card.bonusAmount; i++) ...[
+                          if (i > 0) SizedBox(width: isTabletCard ? 2 : 1),
+                          MiniBallIcon.fromColor(
+                            card.bonus,
+                            size: bonusBallSz,
+                            withHalo: true,
                           ),
-
-                        // Bottom crisp nameplate strip.
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: Container(
-                            height: 13,
-                            padding: const EdgeInsets.symmetric(horizontal: 3),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: AppPalette.cardFace.withValues(alpha: 0.88),
-                              border: Border(
-                                top: BorderSide(
-                                  color: bonusVis.primary.withValues(alpha: 0.28),
-                                  width: 0.7,
-                                ),
-                              ),
-                            ),
-                            child: Text(
-                              card.nameZh,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: tight ? 8.5 : 9.2,
-                                fontWeight: FontWeight.w800,
-                                color: AppPalette.inkDark,
-                                height: 1.05,
-                              ),
-                            ),
-                          ),
-                        ),
+                        ],
                       ],
-                    );
-                  },
-                ),
+                    ),
+                  ),
+
+                  // 2. Card body: Bottom-left vertical cost column + right artwork + nameplate + buy tag.
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, box) {
+                        final bodyH = box.maxHeight;
+                        final bodyW = box.maxWidth;
+                        final tight = !isTabletCard && (bodyH < 72 || bodyW < 74);
+                        final usableArtH = math.max(24.0, bodyH - nameBarH - 4);
+                        final artSize = isTabletCard
+                            ? math
+                                .min(usableArtH * 0.74, bodyW * 0.62)
+                                .clamp(44.0, 120.0)
+                            : (bodyH * (tight ? 0.56 : 0.62))
+                                .clamp(24.0, (bodyW * 0.62).clamp(26.0, 56.0));
+                        final costRowH = isTabletCard
+                            ? ((usableArtH - 4) / (costs.length + 1.15))
+                                .clamp(15.0, 24.0)
+                            : (bodyH / (costs.length + 1.3))
+                                .clamp(11.0, tight ? 13.0 : 14.5);
+
+                        return Stack(
+                          clipBehavior: Clip.hardEdge,
+                          children: [
+                            // Subtle retro circular emblem behind Pokémon artwork.
+                            Positioned(
+                              right: isTabletCard ? 8 : 3,
+                              top: (usableArtH - artSize) * 0.42,
+                              child: Container(
+                                width: artSize * 0.94,
+                                height: artSize * 0.94,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: bonusVis.primary.withValues(alpha: 0.09),
+                                ),
+                              ),
+                            ),
+
+                            // Pokémon sprite positioned cleanly right-of-center so costs never overlap.
+                            Positioned(
+                              right: isTabletCard ? 6 : 2,
+                              top: (usableArtH - artSize) * 0.48,
+                              child: PokemonSprite(
+                                dexId: card.dexId,
+                                nameZh: card.nameZh,
+                                accentColor: card.bonus,
+                                size: artSize,
+                              ),
+                            ),
+
+                            // Bottom-left vertical cost column (authentic physical card placement!).
+                            // Bounded by top/bottom + FittedBox(scaleDown) so 4-color cards NEVER
+                            // clip a required cost chip even on compact 72dp rows.
+                            Positioned(
+                              left: isTabletCard ? 5 : 2.5,
+                              top: 2,
+                              bottom: nameBarH + (isTabletCard ? 3.5 : 0.5),
+                              child: Align(
+                                alignment: Alignment.bottomLeft,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.bottomLeft,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      for (var i = 0; i < costs.length; i++) ...[
+                                        if (i > 0)
+                                          SizedBox(
+                                            height: isTabletCard ? 3.0 : 1.5,
+                                          ),
+                                        _VerticalCostChip(
+                                          token: costs[i].$1,
+                                          amount: costs[i].$2,
+                                          height: costRowH,
+                                          covered: viewerBonuses != null &&
+                                              costs[i].$1.asBallColor != null &&
+                                              viewerBonuses![
+                                                      costs[i].$1.asBallColor!] >=
+                                                  costs[i].$2,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                            // First-principles instant status corner tag (可捕 / 大师 / 进化↑).
+                            if (actionBadgeText != null)
+                              Positioned(
+                                top: isTabletCard ? 4 : 2,
+                                right: isTabletCard ? 5 : 2,
+                                child: Container(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: isTabletCard ? 6 : 3.5,
+                                    vertical: isTabletCard ? 2 : 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: actionBadgeBg,
+                                    borderRadius: BorderRadius.circular(
+                                      isTabletCard ? 5 : 3.5,
+                                    ),
+                                    border: Border.all(
+                                      color: AppPalette.inkDark,
+                                      width: isTabletCard ? 1.1 : 0.9,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    actionBadgeText,
+                                    style: TextStyle(
+                                      fontSize: isTabletCard
+                                          ? 10.5
+                                          : (tight ? 7.5 : 8.5),
+                                      fontWeight: FontWeight.w900,
+                                      color: actionBadgeFg,
+                                      height: 1.0,
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                            // Bottom crisp nameplate strip.
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: Container(
+                                height: nameBarH,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isTabletCard ? 6 : 3,
+                                ),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: AppPalette.cardFace
+                                      .withValues(alpha: 0.90),
+                                  border: Border(
+                                    top: BorderSide(
+                                      color: bonusVis.primary
+                                          .withValues(alpha: 0.28),
+                                      width: 0.7,
+                                    ),
+                                  ),
+                                ),
+                                child: Text(
+                                  card.nameZh,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: isTabletCard
+                                        ? (9.5 * scale).clamp(12.0, 14.5)
+                                        : (tight ? 8.5 : 9.2),
+                                    fontWeight: FontWeight.w800,
+                                    color: AppPalette.inkDark,
+                                    height: 1.05,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
 }
 
 /// Compact real-card evolution badge inside the card header:
-/// shows `[requiredCount][MiniBallIcon][targetSprite]` and glows cyan when met.
+/// shows `[requiredCount][MiniBallIcon][targetSprite]` (plus target Chinese name
+/// on spacious tablet cards) and glows cyan when met.
 class _CardEvoHeaderBadge extends StatelessWidget {
   final BallColor requiredColor;
   final int requiredCount;
   final CardDef targetCard;
   final bool met;
+  final bool large;
+  final bool showTargetName;
 
   const _CardEvoHeaderBadge({
     required this.requiredColor,
     required this.requiredCount,
     required this.targetCard,
     required this.met,
+    this.large = false,
+    this.showTargetName = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
       key: Key('evo_badge_${targetCard.speciesId}'),
-      padding: const EdgeInsets.symmetric(horizontal: 2.5, vertical: 0.5),
+      padding: EdgeInsets.symmetric(
+        horizontal: large ? 5 : 2.5,
+        vertical: large ? 1.5 : 0.5,
+      ),
       decoration: BoxDecoration(
-        color: met
-            ? const Color(0xFF0A495C)
-            : const Color(0xE8FAF5E4),
-        borderRadius: BorderRadius.circular(4),
+        color: met ? const Color(0xFF0A495C) : const Color(0xECFAF5E4),
+        borderRadius: BorderRadius.circular(large ? 5 : 4),
         border: Border.all(
           color: met ? AppPalette.cyanEvo : AppPalette.inkDark,
-          width: met ? 1.1 : 0.8,
+          width: met ? 1.2 : 0.85,
         ),
       ),
       child: FittedBox(
@@ -388,21 +446,45 @@ class _CardEvoHeaderBadge extends StatelessWidget {
             Text(
               '$requiredCount',
               style: TextStyle(
-                fontSize: 9.5,
+                fontSize: large ? 12.5 : 9.5,
                 fontWeight: FontWeight.w900,
                 color: met ? AppPalette.cyanEvo : AppPalette.inkDark,
                 height: 1.0,
               ),
             ),
-            const SizedBox(width: 1),
-            MiniBallIcon.fromColor(requiredColor, size: 9.5),
-            const SizedBox(width: 1.5),
+            SizedBox(width: large ? 2 : 1),
+            MiniBallIcon.fromColor(requiredColor, size: large ? 13 : 9.5),
+            if (large) ...[
+              const SizedBox(width: 2),
+              Text(
+                '→',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  color: met ? AppPalette.cyanEvo : AppPalette.inkMuted,
+                  height: 1.0,
+                ),
+              ),
+            ],
+            SizedBox(width: large ? 2 : 1.5),
             PokemonSprite(
               dexId: targetCard.dexId,
               nameZh: targetCard.nameZh,
               accentColor: targetCard.bonus,
-              size: 13,
+              size: large ? 18 : 13,
             ),
+            if (showTargetName) ...[
+              const SizedBox(width: 2.5),
+              Text(
+                targetCard.nameZh,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: met ? AppPalette.cardFace : AppPalette.inkDark,
+                  height: 1.0,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -426,10 +508,11 @@ class _VerticalCostChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final vis = visualOfToken(token);
-    final ballSize = (height * 0.72).clamp(8.5, 11.0);
+    final large = height >= 18.0;
+    final ballSize = (height * 0.72).clamp(8.5, 16.0);
     return Container(
       height: height,
-      padding: const EdgeInsets.symmetric(horizontal: 2.5),
+      padding: EdgeInsets.symmetric(horizontal: large ? 4.5 : 2.5),
       decoration: BoxDecoration(
         color: covered
             ? const Color(0xFFD2F5E5)
@@ -437,23 +520,23 @@ class _VerticalCostChip extends StatelessWidget {
                 vis.primary.withValues(alpha: 0.16),
                 AppPalette.cardFace,
               ),
-        borderRadius: BorderRadius.circular(3.5),
+        borderRadius: BorderRadius.circular(large ? 5 : 3.5),
         border: Border.all(
           color: covered
               ? const Color(0xFF1F9D72)
               : vis.primary.withValues(alpha: 0.85),
-          width: 1.0,
+          width: large ? 1.2 : 1.0,
         ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           MiniBallIcon(token: token, size: ballSize),
-          const SizedBox(width: 1.5),
+          SizedBox(width: large ? 3 : 1.5),
           Text(
             '$amount',
             style: TextStyle(
-              fontSize: (height * 0.72).clamp(8.5, 10.8),
+              fontSize: (height * 0.68).clamp(8.5, 14.5),
               fontWeight: FontWeight.w900,
               color: covered ? const Color(0xFF0E684A) : AppPalette.inkDark,
               height: 1.0,
@@ -502,7 +585,7 @@ class SpecialCardTile extends StatelessWidget {
         alignment: Alignment.center,
         child: Text(
           '$label 已空',
-          style: const TextStyle(fontSize: 10, color: AppPalette.textSecondary),
+          style: const TextStyle(fontSize: 11, color: AppPalette.textSecondary),
         ),
       );
     }
@@ -517,173 +600,193 @@ class SpecialCardTile extends StatelessWidget {
 
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: isLegendary
-                ? const [Color(0xFF3A1E66), Color(0xFF21113E)]
-                : const [Color(0xFF5C1E42), Color(0xFF391229)],
-          ),
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: affordable ? AppPalette.gold : accent.withValues(alpha: 0.8),
-            width: affordable ? 2.2 : 1.3,
-          ),
-          boxShadow: [
-            const BoxShadow(
-              color: Color(0x99060E0B),
-              offset: Offset(0, 2.2),
-              blurRadius: 0,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final isLarge = box.maxHeight >= 86 && box.maxWidth >= 230;
+          final spriteSz = isLarge
+              ? (box.maxHeight * 0.72).clamp(48.0, 74.0)
+              : 40.0;
+          final bonusBallSz = isLarge ? 18.0 : 12.5;
+          final costPipSz = isLarge ? 19.5 : 13.5;
+
+          return Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: isLarge ? 10 : 6,
+              vertical: isLarge ? 6 : 3.5,
             ),
-            if (affordable)
-              BoxShadow(
-                color: AppPalette.gold.withValues(alpha: 0.45),
-                blurRadius: 7,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: isLegendary
+                    ? const [Color(0xFF3A1E66), Color(0xFF21113E)]
+                    : const [Color(0xFF5C1E42), Color(0xFF391229)],
               ),
-          ],
-        ),
-        child: Row(
-          children: [
-            PokemonSprite(
-              dexId: c.dexId,
-              nameZh: c.nameZh,
-              accentColor: c.bonus,
-              size: 40,
+              borderRadius: BorderRadius.circular(isLarge ? 10 : 7),
+              border: Border.all(
+                color: affordable
+                    ? AppPalette.gold
+                    : accent.withValues(alpha: 0.8),
+                width: affordable ? 2.4 : 1.4,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0x99060E0B),
+                  offset: Offset(0, isLarge ? 3.0 : 2.2),
+                  blurRadius: 0,
+                ),
+                if (affordable)
+                  BoxShadow(
+                    color: AppPalette.gold.withValues(alpha: 0.45),
+                    blurRadius: isLarge ? 10 : 7,
+                  ),
+              ],
             ),
-            const SizedBox(width: 5),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Row(
+            child: Row(
+              children: [
+                PokemonSprite(
+                  dexId: c.dexId,
+                  nameZh: c.nameZh,
+                  accentColor: c.bonus,
+                  size: spriteSz,
+                ),
+                SizedBox(width: isLarge ? 10 : 5),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 0.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: accent.withValues(alpha: 0.28),
-                                    borderRadius: BorderRadius.circular(3.5),
-                                    border: Border.all(
-                                      color: accent.withValues(alpha: 0.7),
-                                      width: 0.7,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    '$label·$deckRemaining',
-                                    style: TextStyle(
-                                      fontSize: 8.5,
-                                      fontWeight: FontWeight.w800,
-                                      color:
-                                          Colors.white.withValues(alpha: 0.95),
-                                      height: 1.05,
-                                    ),
-                                  ),
-                                ),
-                                if (c.points > 0) ...[
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '${c.points}分',
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w900,
-                                      color: AppPalette.gold,
-                                      height: 1.0,
-                                    ),
-                                  ),
-                                ],
-                                if (affordable) ...[
-                                  const SizedBox(width: 3),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 3,
-                                      vertical: 0.5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppPalette.gold,
-                                      borderRadius: BorderRadius.circular(3),
-                                    ),
-                                    child: const Text(
-                                      '可捕',
-                                      style: TextStyle(
-                                        fontSize: 7.5,
-                                        fontWeight: FontWeight.w900,
-                                        color: AppPalette.inkDark,
-                                        height: 1.0,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: isLarge ? 6 : 4,
+                                        vertical: isLarge ? 1.5 : 0.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: accent.withValues(alpha: 0.28),
+                                        borderRadius: BorderRadius.circular(
+                                          isLarge ? 5 : 3.5,
+                                        ),
+                                        border: Border.all(
+                                          color: accent.withValues(alpha: 0.7),
+                                          width: 0.8,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '$label·$deckRemaining',
+                                        style: TextStyle(
+                                          fontSize: isLarge ? 11.5 : 8.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.95),
+                                          height: 1.05,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
-                              ],
+                                    if (c.points > 0) ...[
+                                      SizedBox(width: isLarge ? 6 : 4),
+                                      Text(
+                                        '${c.points}分',
+                                        style: TextStyle(
+                                          fontSize: isLarge ? 14 : 10.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: AppPalette.gold,
+                                          height: 1.0,
+                                        ),
+                                      ),
+                                    ],
+                                    if (affordable) ...[
+                                      SizedBox(width: isLarge ? 6 : 3),
+                                      Container(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: isLarge ? 5 : 3,
+                                          vertical: isLarge ? 1.5 : 0.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: AppPalette.gold,
+                                          borderRadius: BorderRadius.circular(
+                                            isLarge ? 4.5 : 3,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '可捕',
+                                          style: TextStyle(
+                                            fontSize: isLarge ? 10 : 7.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: AppPalette.inkDark,
+                                            height: 1.0,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 4),
+                          // Physical Rare & Legendary cards display 2 authentic bonus balls side-by-side.
+                          for (var i = 0; i < c.bonusAmount; i++) ...[
+                            if (i > 0) SizedBox(width: isLarge ? 3 : 1.5),
+                            MiniBallIcon.fromColor(
+                              c.bonus,
+                              size: bonusBallSz,
+                              withHalo: true,
+                            ),
+                          ],
+                        ],
+                      ),
+                      SizedBox(height: isLarge ? 4 : 1.5),
+                      Text(
+                        c.nameZh,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: isLarge ? 16 : 11,
+                          fontWeight: FontWeight.w800,
+                          color: AppPalette.cardFace,
+                          height: 1.1,
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      // Physical Rare & Legendary cards display 2 authentic bonus balls side-by-side.
-                      for (var i = 0; i < c.bonusAmount; i++) ...[
-                        if (i > 0) const SizedBox(width: 1.5),
-                        MiniBallIcon.fromColor(
-                          c.bonus,
-                          size: 12.5,
-                          withHalo: true,
+                      SizedBox(height: isLarge ? 5 : 2),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (var i = 0; i < costs.length; i++) ...[
+                              if (i > 0) SizedBox(width: isLarge ? 5 : 2.5),
+                              CostPip(
+                                token: costs[i].$1,
+                                amount: costs[i].$2,
+                                size: costPipSz,
+                                coveredByBonus: viewerBonuses != null &&
+                                    costs[i].$1.asBallColor != null &&
+                                    viewerBonuses![costs[i].$1.asBallColor!] >=
+                                        costs[i].$2,
+                              ),
+                            ],
+                          ],
                         ),
-                      ],
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 1.5),
-                  Text(
-                    c.nameZh,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: AppPalette.cardFace,
-                      height: 1.1,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var i = 0; i < costs.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 2.5),
-                          CostPip(
-                            token: costs[i].$1,
-                            amount: costs[i].$2,
-                            size: 13.5,
-                            coveredByBonus: viewerBonuses != null &&
-                                costs[i].$1.asBallColor != null &&
-                                viewerBonuses![costs[i].$1.asBallColor!] >=
-                                    costs[i].$2,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -695,6 +798,7 @@ class DeckStubTile extends StatelessWidget {
   final int stage;
   final int remaining;
   final bool canReserve;
+  final double width;
   final VoidCallback? onTap;
 
   const DeckStubTile({
@@ -702,11 +806,13 @@ class DeckStubTile extends StatelessWidget {
     required this.stage,
     required this.remaining,
     required this.canReserve,
+    this.width = 28,
     this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final isWide = width >= 44;
     final tierColors = switch (stage) {
       3 => const [Color(0xFF2E63C8), Color(0xFF1A3A7E)],
       2 => const [Color(0xFFD97724), Color(0xFF91480E)],
@@ -715,7 +821,7 @@ class DeckStubTile extends StatelessWidget {
     return GestureDetector(
       onTap: remaining > 0 ? onTap : null,
       child: Container(
-        width: 28,
+        width: width,
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
@@ -724,17 +830,17 @@ class DeckStubTile extends StatelessWidget {
                 ? tierColors
                 : const [Color(0xFF1A2923), Color(0xFF0E1815)],
           ),
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(isWide ? 9 : 6),
           border: Border.all(
             color: canReserve && remaining > 0
-                ? AppPalette.cardFace.withValues(alpha: 0.65)
+                ? AppPalette.cardFace.withValues(alpha: 0.72)
                 : AppPalette.borderSubtle,
-            width: 1.2,
+            width: isWide ? 1.5 : 1.2,
           ),
-          boxShadow: const [
+          boxShadow: [
             BoxShadow(
-              color: Color(0x99060E0B),
-              offset: Offset(0, 2),
+              color: const Color(0x99060E0B),
+              offset: Offset(0, isWide ? 3 : 2),
               blurRadius: 0,
             ),
           ],
@@ -742,34 +848,56 @@ class DeckStubTile extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
+            if (isWide) ...[
+              const PokeBallOrb(token: PayableToken.red, size: 22),
+              const SizedBox(height: 6),
+            ],
             Text(
               '●' * stage,
-              style: const TextStyle(
-                fontSize: 6.5,
+              style: TextStyle(
+                fontSize: isWide ? 9.5 : 6.5,
                 color: AppPalette.cardFace,
-                letterSpacing: 0.5,
+                letterSpacing: isWide ? 1.2 : 0.5,
                 height: 1.1,
               ),
             ),
-            const SizedBox(height: 4),
+            SizedBox(height: isWide ? 6 : 4),
             Text(
               '$remaining',
-              style: const TextStyle(
-                fontSize: 12.5,
+              style: TextStyle(
+                fontSize: isWide ? 18 : 12.5,
                 fontWeight: FontWeight.w900,
                 color: Colors.white,
                 height: 1.0,
               ),
             ),
-            const SizedBox(height: 1),
-            const Text(
-              '张',
+            SizedBox(height: isWide ? 3 : 1),
+            Text(
+              isWide ? '剩余' : '张',
               style: TextStyle(
-                fontSize: 8,
-                color: Color(0xCCFAF5E4),
+                fontSize: isWide ? 10 : 8,
+                color: const Color(0xCCFAF5E4),
                 height: 1.0,
               ),
             ),
+            if (isWide && canReserve && remaining > 0) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  color: Colors.black26,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: const Text(
+                  '盲订',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    color: AppPalette.gold,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

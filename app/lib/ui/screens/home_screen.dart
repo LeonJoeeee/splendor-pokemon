@@ -12,6 +12,7 @@ import '../../state/game_serialization.dart';
 import '../../state/solo_controller.dart';
 import '../../state/storage.dart';
 import '../animations/table_fx_overlay.dart';
+import '../layout_metrics.dart';
 import '../theme.dart';
 import '../widgets/player_drawers.dart';
 import '../widgets/pokeball_widget.dart';
@@ -303,10 +304,103 @@ class _HomeScreenState extends State<HomeScreen> {
                   builder: (_, bgmOn, _) => SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('背景音乐（BGM）'),
-                    subtitle: const Text('复古 8-bit 掌机风格大厅/对局/决胜配乐（连麦自动闪避）'),
+                    subtitle: const Text('复古 8-bit 掌机配乐（支持下方导入自定义经典音乐）'),
                     value: bgmOn,
                     onChanged: (v) =>
                         unawaited(GameAudioManager.instance.setBgmEnabled(v)),
+                  ),
+                ),
+                ValueListenableBuilder<Map<BgmTrack, String>>(
+                  valueListenable: GameAudioManager.instance.customBgmNames,
+                  builder: (_, customNames, _) => ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text(
+                      '自定义背景音乐（导入本地 MP3/OGG）',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppPalette.gold,
+                      ),
+                    ),
+                    subtitle: Text(
+                      customNames.isEmpty
+                          ? '可导入手机/平板本地的经典宝可梦 8-bit 曲目'
+                          : '已自定义 ${customNames.length} 首音轨（随时可恢复默认）',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppPalette.textSecondary,
+                      ),
+                    ),
+                    children: [
+                      for (final track in const [
+                        BgmTrack.lobby,
+                        BgmTrack.table,
+                        BgmTrack.finalRound,
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      track.labelZh,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    Text(
+                                      customNames[track] ?? '内置 8-bit 原创配乐',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: AppPalette.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (customNames.containsKey(track))
+                                TextButton(
+                                  onPressed: () => unawaited(
+                                    GameAudioManager.instance
+                                        .clearCustomBgm(track),
+                                  ),
+                                  child: const Text('恢复默认'),
+                                ),
+                              OutlinedButton(
+                                onPressed: () async {
+                                  try {
+                                    final picked = await GameAudioManager
+                                        .instance
+                                        .pickCustomBgm(track);
+                                    if (picked != null && ctx.mounted) {
+                                      ScaffoldMessenger.of(ctx).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            '已将「${track.labelZh}」设为 $picked',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    if (ctx.mounted) {
+                                      ScaffoldMessenger.of(ctx).showSnackBar(
+                                        SnackBar(content: Text('导入失败：$e')),
+                                      );
+                                    }
+                                  }
+                                },
+                                child: const Text('选音频'),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 ValueListenableBuilder<bool>(
@@ -404,151 +498,236 @@ class _HomeScreenState extends State<HomeScreen> {
         child: SafeArea(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-                  children: [
-                    // Hero brand header: Poké Ball & Pikachu retro showcase emblem.
-                    const _HomeCoverEmblem(),
-                    const SizedBox(height: 12),
-                    const Text(
-                      '璀璨宝石：宝可梦',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 27,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.0,
-                        color: AppPalette.gold,
-                        shadows: [
-                          Shadow(
-                            color: AppPalette.borderPixel,
-                            offset: Offset(0, 2.5),
+              : LayoutBuilder(
+                  builder: (context, box) {
+                    final landscapeTablet =
+                        isLandscapeTabletLayout(box.biggest);
+                    final actionCards = <Widget>[
+                      if (_hostCheckpoint != null) ...[
+                        _ActionCard(
+                          key: const Key('resume_host_room_btn'),
+                          icon: Icons.restore_rounded,
+                          accent: AppPalette.cyanEvo,
+                          title: '恢复主持中的房间',
+                          subtitle:
+                              '房间号 ${_hostCheckpoint!['roomCode']} · 好友可原座重连继续',
+                          onTap: () => _openHostRoomFlow(
+                            checkpointData: _hostCheckpoint,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (_savedSolo != null) ...[
+                        _ActionCard(
+                          key: const Key('resume_solo_btn'),
+                          icon: Icons.play_circle_filled_rounded,
+                          accent: AppPalette.emerald,
+                          title: '继续单机对局',
+                          subtitle:
+                              '${_savedSolo!.game.players.first.name} · 第 ${_savedSolo!.game.turnNumber} 回合 · ${_savedSolo!.game.players.first.points}/18 分 · ${_savedSolo!.game.players.length}人(${_savedSolo!.difficulty.labelZh})',
+                          onTap: () => _launchSoloGame(_savedSolo!),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      _ActionCard(
+                        key: const Key('new_solo_btn'),
+                        icon: Icons.catching_pokemon,
+                        accent: AppPalette.gold,
+                        title: '单机对战',
+                        subtitle: '随时离线开局，挑战 2–4 人电脑对手，自动断点续玩',
+                        onTap: _openSoloSetup,
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _CompactTileCard(
+                              key: const Key('host_room_btn'),
+                              icon: Icons.cell_tower_rounded,
+                              accent: AppPalette.cyanEvo,
+                              title: '创建房间',
+                              subtitle: '设备当房主 · 4人开麦',
+                              onTap: () => _openHostRoomFlow(),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _CompactTileCard(
+                              key: const Key('join_room_btn'),
+                              icon: Icons.group_add_rounded,
+                              accent: AppPalette.legendaryAccent,
+                              title: '加入房间',
+                              subtitle: '输房间号 / 局域网发现',
+                              onTap: _openJoinRoomFlow,
+                            ),
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(height: 5),
-                    const Text(
-                      '收集宝可梦球 · 捕捉与免费进化 · 率先 18 分夺冠',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppPalette.textSecondary,
+                      const SizedBox(height: 18),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => showQuickRulesSheet(context),
+                              style: OutlinedButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              icon: const Icon(Icons.menu_book_rounded,
+                                  size: 18),
+                              label: const Text('规则速查'),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _openSettingsSheet,
+                              style: OutlinedButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              icon: const Icon(Icons.tune_rounded, size: 18),
+                              label: const Text('偏好设置'),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 22),
+                    ];
 
-                    // Recover interrupted host room checkpoint if present.
-                    if (_hostCheckpoint != null) ...[
-                      _ActionCard(
-                        key: const Key('resume_host_room_btn'),
-                        icon: Icons.restore_rounded,
-                        accent: AppPalette.cyanEvo,
-                        title: '恢复主持中的房间',
-                        subtitle:
-                            '房间号 ${_hostCheckpoint!['roomCode']} · 好友可原座重连继续',
-                        onTap: () => _openHostRoomFlow(
-                          checkpointData: _hostCheckpoint,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-
-                    // Resume saved solo game card.
-                    if (_savedSolo != null) ...[
-                      _ActionCard(
-                        key: const Key('resume_solo_btn'),
-                        icon: Icons.play_circle_filled_rounded,
-                        accent: AppPalette.emerald,
-                        title: '继续单机对局',
-                        subtitle:
-                            '${_savedSolo!.game.players.first.name} · 第 ${_savedSolo!.game.turnNumber} 回合 · ${_savedSolo!.game.players.first.points}/18 分 · ${_savedSolo!.game.players.length}人(${_savedSolo!.difficulty.labelZh})',
-                        onTap: () => _launchSoloGame(_savedSolo!),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-
-                    // Start new solo game.
-                    _ActionCard(
-                      key: const Key('new_solo_btn'),
-                      icon: Icons.catching_pokemon,
-                      accent: AppPalette.gold,
-                      title: '单机对战',
-                      subtitle: '随时离线开局，挑战 2–4 人电脑对手，自动断点续玩',
-                      onTap: _openSoloSetup,
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Host & Join multiplayer room cards.
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _CompactTileCard(
-                            key: const Key('host_room_btn'),
-                            icon: Icons.cell_tower_rounded,
-                            accent: AppPalette.cyanEvo,
-                            title: '创建房间',
-                            subtitle: '手机当房主 · 4人开麦',
-                            onTap: () => _openHostRoomFlow(),
+                    if (landscapeTablet) {
+                      return Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1120),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 36,
+                              vertical: 24,
+                            ),
+                            child: Row(
+                              children: [
+                                // Left Hero Showcase column.
+                                Expanded(
+                                  flex: 46,
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const _HomeCoverEmblem(large: true),
+                                      const SizedBox(height: 18),
+                                      const Text(
+                                        '璀璨宝石：宝可梦',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 36,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 1.4,
+                                          color: AppPalette.gold,
+                                          shadows: [
+                                            Shadow(
+                                              color: AppPalette.borderPixel,
+                                              offset: Offset(0, 3),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      const Text(
+                                        '收集宝可梦球 · 捕捉与免费进化 · 率先 18 分夺冠',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 14.5,
+                                          color: AppPalette.textSecondary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 22),
+                                      const Text(
+                                        'Splendor: Pokémon 非官方非商用同人作品 · 与 Nintendo / Pokémon / Asmodee 无关',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.white38,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 36),
+                                // Right Actions column.
+                                Expanded(
+                                  flex: 54,
+                                  child: Center(
+                                    child: SingleChildScrollView(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: actionCards,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _CompactTileCard(
-                            key: const Key('join_room_btn'),
-                            icon: Icons.group_add_rounded,
-                            accent: AppPalette.legendaryAccent,
-                            title: '加入房间',
-                            subtitle: '输房间号 / 局域网发现',
-                            onTap: _openJoinRoomFlow,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
+                      );
+                    }
 
-                    // Utility row.
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () => showQuickRulesSheet(context),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
+                    return Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 560),
+                        child: ListView(
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+                          children: [
+                            const _HomeCoverEmblem(),
+                            const SizedBox(height: 12),
+                            const Text(
+                              '璀璨宝石：宝可梦',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 27,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 1.0,
+                                color: AppPalette.gold,
+                                shadows: [
+                                  Shadow(
+                                    color: AppPalette.borderPixel,
+                                    offset: Offset(0, 2.5),
+                                  ),
+                                ],
                               ),
                             ),
-                            icon: const Icon(Icons.menu_book_rounded, size: 18),
-                            label: const Text('规则速查'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _openSettingsSheet,
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
+                            const SizedBox(height: 5),
+                            const Text(
+                              '收集宝可梦球 · 捕捉与免费进化 · 率先 18 分夺冠',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppPalette.textSecondary,
                               ),
                             ),
-                            icon: const Icon(Icons.tune_rounded, size: 18),
-                            label: const Text('偏好设置'),
-                          ),
+                            const SizedBox(height: 22),
+                            ...actionCards,
+                            const SizedBox(height: 24),
+                            const Text(
+                              'Splendor: Pokémon 非官方非商用同人作品\n与 Nintendo / Pokémon / Asmodee 无关',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: Colors.white38,
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-                    const Text(
-                      'Splendor: Pokémon 非官方非商用同人作品\n与 Nintendo / Pokémon / Asmodee 无关',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: Colors.white38,
-                        height: 1.4,
                       ),
-                    ),
-                  ],
+                    );
+                  },
                 ),
         ),
       ),
@@ -697,32 +876,35 @@ class _CompactTileCard extends StatelessWidget {
 
 /// Retro cartridge showcase cover emblem: Poké Ball + Pikachu + 6 authentic balls.
 class _HomeCoverEmblem extends StatelessWidget {
-  const _HomeCoverEmblem();
+  final bool large;
+
+  const _HomeCoverEmblem({this.large = false});
 
   @override
   Widget build(BuildContext context) {
+    final s = large ? 1.32 : 1.0;
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      padding: EdgeInsets.fromLTRB(16 * s, 12 * s, 16 * s, 12 * s),
       decoration: retroPanelDecoration(
         color: AppPalette.bgMid.withValues(alpha: 0.9),
         borderColor: AppPalette.gold.withValues(alpha: 0.7),
-        borderWidth: 1.8,
-        radius: 10,
-        hardShadowOffset: 3.0,
+        borderWidth: large ? 2.2 : 1.8,
+        radius: large ? 12 : 10,
+        hardShadowOffset: large ? 4.0 : 3.0,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            width: 184,
-            height: 108,
+            width: 184 * s,
+            height: 108 * s,
             child: Stack(
               alignment: Alignment.center,
               clipBehavior: Clip.none,
               children: [
                 Container(
-                  width: 118,
-                  height: 118,
+                  width: 118 * s,
+                  height: 118 * s,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     gradient: RadialGradient(
@@ -734,28 +916,28 @@ class _HomeCoverEmblem extends StatelessWidget {
                     ),
                   ),
                 ),
-                const Positioned(
-                  left: 16,
-                  top: 12,
+                Positioned(
+                  left: 16 * s,
+                  top: 12 * s,
                   child: PokeBallOrb(
                     token: PayableToken.red,
-                    size: 80,
+                    size: 80 * s,
                   ),
                 ),
                 Positioned(
-                  right: 10,
-                  top: 4,
+                  right: 10 * s,
+                  top: 4 * s,
                   child: Image.asset(
                     'assets/sprites/25.png',
-                    width: 96,
-                    height: 96,
+                    width: 96 * s,
+                    height: 96 * s,
                     fit: BoxFit.contain,
                     filterQuality: FilterQuality.medium,
-                    errorBuilder: (_, _, _) => const Padding(
-                      padding: EdgeInsets.only(top: 14, right: 8),
+                    errorBuilder: (_, _, _) => Padding(
+                      padding: EdgeInsets.only(top: 14 * s, right: 8 * s),
                       child: PokeBallOrb(
                         token: PayableToken.master,
-                        size: 64,
+                        size: 64 * s,
                       ),
                     ),
                   ),
@@ -763,7 +945,7 @@ class _HomeCoverEmblem extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 6),
+          SizedBox(height: 6 * s),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -775,8 +957,8 @@ class _HomeCoverEmblem extends StatelessWidget {
                 PayableToken.black,
                 PayableToken.master,
               ]) ...[
-                PokeBallOrb(token: t, size: 22),
-                const SizedBox(width: 6),
+                PokeBallOrb(token: t, size: 22 * s),
+                SizedBox(width: 6 * s),
               ],
             ],
           ),

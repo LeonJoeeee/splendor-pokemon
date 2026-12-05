@@ -10,6 +10,7 @@ import 'package:splendor_pokemon/ui/animations/table_fx_events.dart';
 class _RecordingAudioBackend implements AudioBackend {
   bool contextConfigured = false;
   String? activeBgmPath;
+  bool activeBgmIsFile = false;
   double bgmVolume = 0.0;
   bool bgmPaused = false;
   int stopCount = 0;
@@ -21,10 +22,16 @@ class _RecordingAudioBackend implements AudioBackend {
   }
 
   @override
-  Future<void> playBgmLoop(String assetPath, double volume) async {
-    activeBgmPath = assetPath;
+  Future<bool> playBgmLoop(
+    String path,
+    double volume, {
+    bool isDeviceFile = false,
+  }) async {
+    activeBgmPath = path;
+    activeBgmIsFile = isDeviceFile;
     bgmVolume = volume;
     bgmPaused = false;
+    return true;
   }
 
   @override

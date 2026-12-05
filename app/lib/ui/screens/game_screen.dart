@@ -11,6 +11,7 @@ import '../../state/ai_pace_prefs.dart';
 import '../../state/game_session.dart';
 import '../animations/table_fx_events.dart';
 import '../animations/table_fx_overlay.dart';
+import '../layout_metrics.dart';
 import '../theme.dart';
 import '../widgets/card_action_sheet.dart';
 import '../widgets/card_helpers.dart';
@@ -138,6 +139,9 @@ class _GameScreenState extends State<GameScreen> {
         nextGame.players.length == prevGame.players.length &&
         nextGame.turnNumber >= prevGame.turnNumber;
     if (nextVer == prevVer + 1 && sameMatch) {
+      // Snapshot mounted anchor coordinates BEFORE Flutter rebuilds the next phase
+      // (so `_SupplyBallTray` -> `_DiscardStrip` transitions still launch balls from exact spots!).
+      _fxController.captureAnchors();
       _allowRefillAnim = true;
       final events = detectTableTransition(
         prevGame,
@@ -499,361 +503,103 @@ class _GameScreenState extends State<GameScreen> {
           backgroundColor: AppPalette.bgDeep,
           body: RetroFeltBackground(
             child: SafeArea(
-              child: Stack(
-                children: [
-                  Column(
+              child: LayoutBuilder(
+                builder: (context, screenBox) {
+                  final screenSize = screenBox.biggest;
+                  final landscapeTablet = isLandscapeTabletLayout(screenSize);
+                  final portraitTablet = isPortraitTabletLayout(screenSize);
+
+                  return Stack(
                     children: [
-                      // 1. Top opponents & voice/camera controls.
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 5, 8, 3),
-                        child: OpponentTopBar(
-                          controller: c,
-                          anchors: _anchors,
-                          videoBuilder: widget.videoBuilder,
-                          onTapPlayer: (idx) => showPlayerInspectorSheet(
-                            context: context,
-                            player: game.players[idx],
-                            isSelf: idx == c.viewerIndex,
-                            enlargedVideo:
-                                widget.videoBuilder?.call(context, idx, true),
+                      if (landscapeTablet)
+                        _buildLandscapeTabletLayout(
+                          context: context,
+                          game: game,
+                          viewer: viewer,
+                          evoTargets: evoTargets,
+                          evoProgress: evoProgress,
+                          canReserve: canReserve,
+                        )
+                      else
+                        Center(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth:
+                                  portraitTablet ? 780.0 : double.infinity,
+                            ),
+                            child: _buildPortraitLayout(
+                              context: context,
+                              game: game,
+                              viewer: viewer,
+                              evoTargets: evoTargets,
+                              evoProgress: evoProgress,
+                              canReserve: canReserve,
+                              portraitTablet: portraitTablet,
+                            ),
                           ),
-                          onOpenMenu: _openGameMenu,
                         ),
+
+                      // Non-blocking 60fps/144Hz tabletop animation overlay.
+                      TableFxOverlay(
+                        controller: _fxController,
+                        anchors: _anchors,
                       ),
 
-                      // 2. Compact turn status ticker.
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
-                        child: _TurnTickerStrip(
-                          controller: c,
-                          animateTransition: _allowRefillAnim &&
-                              TableFxPrefs.animationsEnabled.value,
-                        ),
-                      ),
-
-                      // 3. Space-reclaimed tabletop center:
-                      //    Compact physical-ratio Rare/Legendary + 3x4 Normal Cards
-                      //    plus live Personal Evolution Tracker Strip directly above the dock!
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: LayoutBuilder(
-                            builder: (context, box) {
-                              final availH = box.maxHeight;
-                              final availW = box.maxWidth;
-                              final hasEvoItems = evoProgress.isNotEmpty;
-                              final specialH =
-                                  (availH * 0.128).clamp(54.0, 68.0);
-                              final trackerH = hasEvoItems
-                                  ? (availH * 0.135).clamp(56.0, 72.0)
-                                  : (availH >= 380 ? 24.0 : 0.0);
-                              final gapTotal =
-                                  trackerH > 0 ? 22.0 : 16.0;
-                              final cardW =
-                                  ((availW - 28.0 - 5.0 - 12.0) / 4.0)
-                                      .clamp(56.0, 112.0);
-                              final idealRowH =
-                                  (cardW * 1.48).clamp(88.0, 144.0);
-                              final maxRowH = math.max(
-                                72.0,
-                                (availH - specialH - trackerH - gapTotal) / 3.0,
-                              );
-                              final rowH = math.min(maxRowH, idealRowH);
-
-                              return Column(
-                                children: [
-                                  // Balanced physical-ratio card tableau.
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceEvenly,
-                                      children: [
-                                        SizedBox(
-                                          height: specialH,
-                                          child: Row(
-                                            children: [
-                                              Expanded(
-                                                child: KeyedSubtree(
-                                                  key: _anchors.keyFor(
-                                                      'slot_legendary_0'),
-                                                  child: CardRefillReveal(
-                                                    cardKeyId: game
-                                                            .decks[PileKey
-                                                                .legendary]!
-                                                            .faceUp
-                                                            .first
-                                                            ?.id ??
-                                                        '',
-                                                    enabled: _allowRefillAnim &&
-                                                        TableFxPrefs
-                                                            .animationsEnabled
-                                                            .value,
-                                                    child: SpecialCardTile(
-                                                      card: game
-                                                          .decks[
-                                                              PileKey.legendary]!
-                                                          .faceUp
-                                                          .first,
-                                                      deckRemaining:
-                                                          c.deckRemaining(
-                                                              PileKey.legendary),
-                                                      isLegendary: true,
-                                                      affordable: viewer !=
-                                                              null &&
-                                                          game
-                                                                  .decks[PileKey
-                                                                      .legendary]!
-                                                                  .faceUp
-                                                                  .first !=
-                                                              null &&
-                                                          canAfford(
-                                                            viewer,
-                                                            game
-                                                                .decks[PileKey
-                                                                    .legendary]!
-                                                                .faceUp
-                                                                .first!,
-                                                          ),
-                                                      viewerBonuses:
-                                                          viewer?.bonuses,
-                                                      onTap: () {
-                                                        final card = game
-                                                            .decks[PileKey
-                                                                .legendary]!
-                                                            .faceUp
-                                                            .first;
-                                                        if (card != null) {
-                                                          _openCardSheet(
-                                                            card,
-                                                            fromReserved: false,
-                                                          );
-                                                        }
-                                                      },
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Expanded(
-                                                child: KeyedSubtree(
-                                                  key: _anchors
-                                                      .keyFor('slot_rare_0'),
-                                                  child: CardRefillReveal(
-                                                    cardKeyId: game
-                                                            .decks[PileKey.rare]!
-                                                            .faceUp
-                                                            .first
-                                                            ?.id ??
-                                                        '',
-                                                    enabled: _allowRefillAnim &&
-                                                        TableFxPrefs
-                                                            .animationsEnabled
-                                                            .value,
-                                                    child: SpecialCardTile(
-                                                      card: game
-                                                          .decks[PileKey.rare]!
-                                                          .faceUp
-                                                          .first,
-                                                      deckRemaining:
-                                                          c.deckRemaining(
-                                                              PileKey.rare),
-                                                      isLegendary: false,
-                                                      affordable: viewer !=
-                                                              null &&
-                                                          game
-                                                                  .decks[PileKey
-                                                                      .rare]!
-                                                                  .faceUp
-                                                                  .first !=
-                                                              null &&
-                                                          canAfford(
-                                                            viewer,
-                                                            game
-                                                                .decks[PileKey
-                                                                    .rare]!
-                                                                .faceUp
-                                                                .first!,
-                                                          ),
-                                                      viewerBonuses:
-                                                          viewer?.bonuses,
-                                                      onTap: () {
-                                                        final card = game
-                                                            .decks[
-                                                                PileKey.rare]!
-                                                            .faceUp
-                                                            .first;
-                                                        if (card != null) {
-                                                          _openCardSheet(
-                                                            card,
-                                                            fromReserved: false,
-                                                          );
-                                                        }
-                                                      },
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
+                      // Inline dismissible error banner if a move fails validation.
+                      if (c.errorMessage != null)
+                        Positioned(
+                          top: landscapeTablet ? 52 : 84,
+                          left: landscapeTablet ? screenSize.width * 0.25 : 16,
+                          right: landscapeTablet ? screenSize.width * 0.25 : 16,
+                          child: Material(
+                            color: Colors.redAccent.shade700,
+                            borderRadius: BorderRadius.circular(10),
+                            elevation: 6,
+                            child: InkWell(
+                              onTap: c.clearError,
+                              borderRadius: BorderRadius.circular(10),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.error_outline,
+                                        size: 18, color: Colors.white),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        c.errorMessage!,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
                                         ),
-                                        const SizedBox(height: 5),
-                                        for (final stage in const [3, 2, 1]) ...[
-                                          SizedBox(
-                                            height: rowH,
-                                            child: _NormalTierRow(
-                                              stage: stage,
-                                              deck: game.decks[
-                                                  PileKey.fromStage(stage)]!,
-                                              deckRemaining: c.deckRemaining(
-                                                  PileKey.fromStage(stage)),
-                                              viewer: viewer,
-                                              evoTargets: evoTargets,
-                                              canReserveDeck: canReserve,
-                                              anchors: _anchors,
-                                              refillAnimEnabled:
-                                                  _allowRefillAnim &&
-                                                      TableFxPrefs
-                                                          .animationsEnabled
-                                                          .value,
-                                              onTapDeck: () =>
-                                                  _confirmBlindReserve(stage),
-                                              onTapCard: (card) =>
-                                                  _openCardSheet(
-                                                card,
-                                                fromReserved: false,
-                                              ),
-                                            ),
-                                          ),
-                                          if (stage != 1)
-                                            const SizedBox(height: 4.5),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                  // Reclaimed vertical slot: Personal Evolution Tracker Strip
-                                  // (shows ONLY owned evolvable Pokémon + missing discounts).
-                                  if (trackerH > 0 && viewer != null) ...[
-                                    const SizedBox(height: 5),
-                                    SizedBox(
-                                      height: trackerH,
-                                      child: EvolutionTrackerStrip(
-                                        items: evoProgress,
-                                        onTapItem: (item) {
-                                          final target = item.availableTarget;
-                                          if (target != null) {
-                                            _openCardSheet(
-                                              target,
-                                              fromReserved:
-                                                  !item.availableOnBoard,
-                                            );
-                                          } else {
-                                            showPlayerInspectorSheet(
-                                              context: context,
-                                              player: viewer,
-                                              isSelf: true,
-                                            );
-                                          }
-                                        },
                                       ),
                                     ),
+                                    const Icon(Icons.close,
+                                        size: 16, color: Colors.white70),
                                   ],
-                                ],
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-
-                      // 4. Bottom thumb dock (tokens / discard / evolve + my status).
-                      BottomTrainerDock(
-                        controller: c,
-                        anchors: _anchors,
-                        localVideoPreview: widget.localVideoPreview,
-                        onOpenReserved: () {
-                          if (viewer == null) return;
-                          showReservedSheet(
-                            context: context,
-                            player: viewer,
-                            canActNow: c.isMyTurn &&
-                                !game.awaitingDiscard &&
-                                !game.awaitingEvolve,
-                            evolutionTargetIds: evoTargets,
-                            onTapCard: (card) =>
-                                _openCardSheet(card, fromReserved: true),
-                          );
-                        },
-                        onOpenTeam: () {
-                          if (viewer == null) return;
-                          showPlayerInspectorSheet(
-                            context: context,
-                            player: viewer,
-                            isSelf: true,
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-
-                  // Non-blocking 60fps tabletop animation overlay (cards, balls, evolutions, banners).
-                  TableFxOverlay(
-                    controller: _fxController,
-                    anchors: _anchors,
-                  ),
-
-                  // Inline dismissible error banner if a move fails validation.
-                  if (c.errorMessage != null)
-                    Positioned(
-                      top: 84,
-                      left: 16,
-                      right: 16,
-                      child: Material(
-                        color: Colors.redAccent.shade700,
-                        borderRadius: BorderRadius.circular(12),
-                        elevation: 6,
-                        child: InkWell(
-                          onTap: c.clearError,
-                          borderRadius: BorderRadius.circular(12),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.error_outline,
-                                    size: 18, color: Colors.white),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    c.errorMessage!,
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                                  ),
                                 ),
-                                const Icon(Icons.close,
-                                    size: 16, color: Colors.white70),
-                              ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
 
-                  // Victory & tiebreak summary modal overlay.
-                  if (game.isGameOver)
-                    _VictoryOverlay(
-                      game: game,
-                      viewerIndex: c.viewerIndex,
-                      showConfetti: _allowRefillAnim &&
-                          TableFxPrefs.animationsEnabled.value,
-                      onRematch: widget.onRematch,
-                      onExit: widget.onExit,
-                    ),
-                ],
+                      // Victory & tiebreak summary modal overlay.
+                      if (game.isGameOver)
+                        _VictoryOverlay(
+                          game: game,
+                          viewerIndex: c.viewerIndex,
+                          showConfetti: _allowRefillAnim &&
+                              TableFxPrefs.animationsEnabled.value,
+                          onRematch: widget.onRematch,
+                          onExit: widget.onExit,
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -861,15 +607,485 @@ class _GameScreenState extends State<GameScreen> {
       },
     );
   }
+
+  Widget _buildSpecialCardsRow(
+    GameState game,
+    PlayerState? viewer, {
+    double gap = 6.0,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: KeyedSubtree(
+            key: _anchors.keyFor('slot_legendary_0'),
+            child: CardRefillReveal(
+              cardKeyId: game.decks[PileKey.legendary]!.faceUp.first?.id ?? '',
+              enabled: _allowRefillAnim && TableFxPrefs.animationsEnabled.value,
+              child: SpecialCardTile(
+                card: game.decks[PileKey.legendary]!.faceUp.first,
+                deckRemaining: c.deckRemaining(PileKey.legendary),
+                isLegendary: true,
+                affordable: viewer != null &&
+                    game.decks[PileKey.legendary]!.faceUp.first != null &&
+                    canAfford(
+                      viewer,
+                      game.decks[PileKey.legendary]!.faceUp.first!,
+                    ),
+                viewerBonuses: viewer?.bonuses,
+                onTap: () {
+                  final card = game.decks[PileKey.legendary]!.faceUp.first;
+                  if (card != null) _openCardSheet(card, fromReserved: false);
+                },
+              ),
+            ),
+          ),
+        ),
+        SizedBox(width: gap),
+        Expanded(
+          child: KeyedSubtree(
+            key: _anchors.keyFor('slot_rare_0'),
+            child: CardRefillReveal(
+              cardKeyId: game.decks[PileKey.rare]!.faceUp.first?.id ?? '',
+              enabled: _allowRefillAnim && TableFxPrefs.animationsEnabled.value,
+              child: SpecialCardTile(
+                card: game.decks[PileKey.rare]!.faceUp.first,
+                deckRemaining: c.deckRemaining(PileKey.rare),
+                isLegendary: false,
+                affordable: viewer != null &&
+                    game.decks[PileKey.rare]!.faceUp.first != null &&
+                    canAfford(
+                      viewer,
+                      game.decks[PileKey.rare]!.faceUp.first!,
+                    ),
+                viewerBonuses: viewer?.bonuses,
+                onTap: () {
+                  final card = game.decks[PileKey.rare]!.faceUp.first;
+                  if (card != null) _openCardSheet(card, fromReserved: false);
+                },
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Landscape dual-pane tabletop layout crafted for 13.3" 3:2 (Xiaomi Pad 9 Pro Max)
+  /// and 16:10 Android tablets.
+  Widget _buildLandscapeTabletLayout({
+    required BuildContext context,
+    required GameState game,
+    required PlayerState? viewer,
+    required Set<String> evoTargets,
+    required List<EvolutionProgressItem> evoProgress,
+    required bool canReserve,
+  }) {
+    return Padding(
+      key: const Key('landscape_tablet_layout'),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // LEFT PANE (61%): Large physical-proportion Pokémon card board.
+          Expanded(
+            flex: 61,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final availH = box.maxHeight;
+                final availW = box.maxWidth;
+                final deckW = (availW * 0.068).clamp(44.0, 58.0);
+                final cardW = ((availW - deckW - 8.0 - 24.0) / 4.0)
+                    .clamp(92.0, 220.0);
+                final specialH = (availH * 0.135).clamp(76.0, 114.0);
+                final maxRowH = math.max(
+                  100.0,
+                  (availH - specialH - 28.0) / 3.0,
+                );
+                final idealRowH = (cardW * 1.36).clamp(124.0, 265.0);
+                final rowH = math.min(maxRowH, idealRowH);
+
+                return Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    SizedBox(
+                      height: specialH,
+                      child: _buildSpecialCardsRow(game, viewer, gap: 10.0),
+                    ),
+                    for (final stage in const [3, 2, 1])
+                      SizedBox(
+                        height: rowH,
+                        child: _NormalTierRow(
+                          stage: stage,
+                          deck: game.decks[PileKey.fromStage(stage)]!,
+                          deckRemaining:
+                              c.deckRemaining(PileKey.fromStage(stage)),
+                          viewer: viewer,
+                          evoTargets: evoTargets,
+                          canReserveDeck: canReserve,
+                          anchors: _anchors,
+                          refillAnimEnabled: _allowRefillAnim &&
+                              TableFxPrefs.animationsEnabled.value,
+                          deckWidth: deckW,
+                          cardGap: 8.0,
+                          onTapDeck: () => _confirmBlindReserve(stage),
+                          onTapCard: (card) => _openCardSheet(
+                            card,
+                            fromReserved: false,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+
+          const SizedBox(width: 12),
+
+          // RIGHT PANE (39%): Persistent Trainer Command Console.
+          Expanded(
+            flex: 39,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 1. Top Turn Ticker + inline quick action icons (Voice/Cam/Rules/Log/Menu).
+                Row(
+                  children: [
+                    Expanded(
+                      child: _TurnTickerStrip(
+                        controller: c,
+                        animateTransition: _allowRefillAnim &&
+                            TableFxPrefs.animationsEnabled.value,
+                        large: true,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    if (c.hasMediaControls) ...[
+                      _TabletQuickBtn(
+                        icon: c.localMicMuted ? Icons.mic_off : Icons.mic,
+                        active: !c.localMicMuted,
+                        activeColor: AppPalette.emerald,
+                        tooltip: c.localMicMuted ? '开启麦克风' : '静音',
+                        onTap: c.toggleMic,
+                      ),
+                      const SizedBox(width: 4),
+                      _TabletQuickBtn(
+                        icon:
+                            c.localCameraOn ? Icons.videocam : Icons.videocam_off,
+                        active: c.localCameraOn,
+                        activeColor: AppPalette.cyanEvo,
+                        tooltip: c.localCameraOn ? '关闭摄像头' : '开启摄像头',
+                        onTap: c.toggleCamera,
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    _TabletQuickBtn(
+                      icon: Icons.menu_book_rounded,
+                      active: false,
+                      activeColor: AppPalette.gold,
+                      tooltip: '规则速查',
+                      onTap: () => showQuickRulesSheet(context),
+                    ),
+                    const SizedBox(width: 4),
+                    _TabletQuickBtn(
+                      icon: Icons.history_rounded,
+                      active: false,
+                      activeColor: AppPalette.gold,
+                      tooltip: '本局记录',
+                      onTap: _showLogSheet,
+                    ),
+                    const SizedBox(width: 4),
+                    _TabletQuickBtn(
+                      icon: Icons.menu_rounded,
+                      active: false,
+                      activeColor: AppPalette.gold,
+                      tooltip: '菜单与设置',
+                      onTap: _openGameMenu,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+
+                // 2. Spacious 3-Opponent HUD strip (100% width).
+                OpponentTopBar(
+                  controller: c,
+                  anchors: _anchors,
+                  videoBuilder: widget.videoBuilder,
+                  showUtilityColumn: false,
+                  largeLayout: true,
+                  onTapPlayer: (idx) => showPlayerInspectorSheet(
+                    context: context,
+                    player: game.players[idx],
+                    isSelf: idx == c.viewerIndex,
+                    enlargedVideo:
+                        widget.videoBuilder?.call(context, idx, true),
+                  ),
+                  onOpenMenu: _openGameMenu,
+                ),
+                const SizedBox(height: 8),
+
+                // 3. Expanded Personal Evolution Tracker Strip.
+                if (viewer != null) ...[
+                  SizedBox(
+                    height: evoProgress.isEmpty ? 42 : 84,
+                    child: EvolutionTrackerStrip(
+                      items: evoProgress,
+                      expanded: true,
+                      onTapItem: (item) {
+                        final target = item.availableTarget;
+                        if (target != null) {
+                          _openCardSheet(
+                            target,
+                            fromReserved: !item.availableOnBoard,
+                          );
+                        } else {
+                          showPlayerInspectorSheet(
+                            context: context,
+                            player: viewer,
+                            isSelf: true,
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // 4. Inline 3-slot Reserved Hand panel (always visible on tablet!).
+                  Expanded(
+                    child: KeyedSubtree(
+                      key: _anchors.keyFor('my_reserved_tray'),
+                      child: _InlineReservedPanel(
+                        player: viewer,
+                        evolutionTargetIds: evoTargets,
+                        onTapCard: (card) =>
+                            _openCardSheet(card, fromReserved: true),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ] else
+                  const Spacer(),
+
+                // 5. Enlarged 6-Ball Supply & Personal Trainer HUD Dock.
+                BottomTrainerDock(
+                  controller: c,
+                  anchors: _anchors,
+                  tabletConsoleMode: true,
+                  inlineReservedVisible: viewer != null,
+                  localVideoPreview: widget.localVideoPreview,
+                  onOpenReserved: () {
+                    if (viewer == null) return;
+                    showReservedSheet(
+                      context: context,
+                      player: viewer,
+                      canActNow: c.isMyTurn &&
+                          !game.awaitingDiscard &&
+                          !game.awaitingEvolve,
+                      evolutionTargetIds: evoTargets,
+                      onTapCard: (card) =>
+                          _openCardSheet(card, fromReserved: true),
+                    );
+                  },
+                  onOpenTeam: () {
+                    if (viewer == null) return;
+                    showPlayerInspectorSheet(
+                      context: context,
+                      player: viewer,
+                      isSelf: true,
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Portrait layout (compact phone 360-430dp + proportional portrait tablet up to 780dp).
+  Widget _buildPortraitLayout({
+    required BuildContext context,
+    required GameState game,
+    required PlayerState? viewer,
+    required Set<String> evoTargets,
+    required List<EvolutionProgressItem> evoProgress,
+    required bool canReserve,
+    required bool portraitTablet,
+  }) {
+    return Column(
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(8, portraitTablet ? 8 : 5, 8, 3),
+          child: OpponentTopBar(
+            controller: c,
+            anchors: _anchors,
+            videoBuilder: widget.videoBuilder,
+            largeLayout: portraitTablet,
+            onTapPlayer: (idx) => showPlayerInspectorSheet(
+              context: context,
+              player: game.players[idx],
+              isSelf: idx == c.viewerIndex,
+              enlargedVideo: widget.videoBuilder?.call(context, idx, true),
+            ),
+            onOpenMenu: _openGameMenu,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
+          child: _TurnTickerStrip(
+            controller: c,
+            animateTransition:
+                _allowRefillAnim && TableFxPrefs.animationsEnabled.value,
+            large: portraitTablet,
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final availH = box.maxHeight;
+                final availW = box.maxWidth;
+                final hasEvoItems = evoProgress.isNotEmpty;
+                final deckW = portraitTablet ? 44.0 : 28.0;
+                final cardGap = portraitTablet ? 7.0 : 4.0;
+                final specialH = portraitTablet
+                    ? (availH * 0.115).clamp(72.0, 96.0)
+                    : (availH * 0.128).clamp(54.0, 68.0);
+                final trackerH = hasEvoItems
+                    ? (portraitTablet
+                        ? (availH * 0.11).clamp(72.0, 88.0)
+                        : (availH * 0.135).clamp(56.0, 72.0))
+                    : (availH >= 380 ? (portraitTablet ? 36.0 : 24.0) : 0.0);
+                final gapTotal = trackerH > 0 ? 22.0 : 16.0;
+                final cardW = ((availW - deckW - 5.0 - cardGap * 3) / 4.0)
+                    .clamp(56.0, 185.0);
+                final idealRowH = portraitTablet
+                    ? (cardW * 1.40).clamp(130.0, 224.0)
+                    : (cardW * 1.48).clamp(88.0, 144.0);
+                final maxRowH = math.max(
+                  72.0,
+                  (availH - specialH - trackerH - gapTotal) / 3.0,
+                );
+                final rowH = math.min(maxRowH, idealRowH);
+
+                return Column(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          SizedBox(
+                            height: specialH,
+                            child: _buildSpecialCardsRow(
+                              game,
+                              viewer,
+                              gap: portraitTablet ? 8.0 : 6.0,
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          for (final stage in const [3, 2, 1]) ...[
+                            SizedBox(
+                              height: rowH,
+                              child: _NormalTierRow(
+                                stage: stage,
+                                deck: game.decks[PileKey.fromStage(stage)]!,
+                                deckRemaining:
+                                    c.deckRemaining(PileKey.fromStage(stage)),
+                                viewer: viewer,
+                                evoTargets: evoTargets,
+                                canReserveDeck: canReserve,
+                                anchors: _anchors,
+                                refillAnimEnabled: _allowRefillAnim &&
+                                    TableFxPrefs.animationsEnabled.value,
+                                deckWidth: deckW,
+                                cardGap: cardGap,
+                                onTapDeck: () => _confirmBlindReserve(stage),
+                                onTapCard: (card) => _openCardSheet(
+                                  card,
+                                  fromReserved: false,
+                                ),
+                              ),
+                            ),
+                            if (stage != 1)
+                              SizedBox(height: portraitTablet ? 6.0 : 4.5),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (trackerH > 0 && viewer != null) ...[
+                      const SizedBox(height: 5),
+                      SizedBox(
+                        height: trackerH,
+                        child: EvolutionTrackerStrip(
+                          items: evoProgress,
+                          expanded: portraitTablet,
+                          onTapItem: (item) {
+                            final target = item.availableTarget;
+                            if (target != null) {
+                              _openCardSheet(
+                                target,
+                                fromReserved: !item.availableOnBoard,
+                              );
+                            } else {
+                              showPlayerInspectorSheet(
+                                context: context,
+                                player: viewer,
+                                isSelf: true,
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+        const SizedBox(height: 5),
+        BottomTrainerDock(
+          controller: c,
+          anchors: _anchors,
+          tabletConsoleMode: portraitTablet,
+          localVideoPreview: widget.localVideoPreview,
+          onOpenReserved: () {
+            if (viewer == null) return;
+            showReservedSheet(
+              context: context,
+              player: viewer,
+              canActNow: c.isMyTurn &&
+                  !game.awaitingDiscard &&
+                  !game.awaitingEvolve,
+              evolutionTargetIds: evoTargets,
+              onTapCard: (card) => _openCardSheet(card, fromReserved: true),
+            );
+          },
+          onOpenTeam: () {
+            if (viewer == null) return;
+            showPlayerInspectorSheet(
+              context: context,
+              player: viewer,
+              isSelf: true,
+            );
+          },
+        ),
+      ],
+    );
+  }
 }
 
 class _TurnTickerStrip extends StatelessWidget {
   final GameSessionController controller;
   final bool animateTransition;
+  final bool large;
 
   const _TurnTickerStrip({
     required this.controller,
     required this.animateTransition,
+    this.large = false,
   });
 
   @override
@@ -890,8 +1106,8 @@ class _TurnTickerStrip extends StatelessWidget {
           ? const Duration(milliseconds: 260)
           : Duration.zero,
       curve: Curves.easeOutCubic,
-      height: 24,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      height: large ? 34 : 24,
+      padding: EdgeInsets.symmetric(horizontal: large ? 12 : 10),
       decoration: retroPanelDecoration(
         color: isFinalRound
             ? const Color(0xFF4A1B12)
@@ -904,7 +1120,7 @@ class _TurnTickerStrip extends StatelessWidget {
                 ? AppPalette.gold
                 : AppPalette.borderSubtle,
         borderWidth: (controller.isMyTurn || isFinalRound) ? 1.5 : 1.1,
-        radius: 6,
+        radius: large ? 8 : 6,
         glowColor: isFinalRound
             ? Colors.deepOrangeAccent
             : controller.isMyTurn
@@ -915,8 +1131,8 @@ class _TurnTickerStrip extends StatelessWidget {
       child: Row(
         children: [
           Container(
-            width: 7,
-            height: 7,
+            width: large ? 9 : 7,
+            height: large ? 9 : 7,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: controller.isMyTurn
@@ -925,12 +1141,17 @@ class _TurnTickerStrip extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 6),
-          Text(
-            '第${game.turnNumber}回合 · $turnLabel',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              color: controller.isMyTurn ? AppPalette.gold : Colors.white,
+          Flexible(
+            flex: 3,
+            child: Text(
+              '第${game.turnNumber}回合 · $turnLabel',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: large ? 13.5 : 11,
+                fontWeight: FontWeight.w800,
+                color: controller.isMyTurn ? AppPalette.gold : Colors.white,
+              ),
             ),
           ),
           if (isFinalRound) ...[
@@ -939,29 +1160,263 @@ class _TurnTickerStrip extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
               decoration: BoxDecoration(
                 color: Colors.deepOrangeAccent,
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(5),
               ),
-              child: const Text(
+              child: Text(
                 '最终轮',
                 style: TextStyle(
-                  fontSize: 9,
+                  fontSize: large ? 10.5 : 9,
                   fontWeight: FontWeight.w900,
                   color: Colors.white,
                 ),
               ),
             ),
           ],
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              controller.statusBanner ?? '',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.end,
-              style: const TextStyle(
-                fontSize: 10,
-                color: AppPalette.textSecondary,
+          if ((controller.statusBanner ?? '').isNotEmpty) ...[
+            const SizedBox(width: 6),
+            Expanded(
+              flex: 2,
+              child: Text(
+                controller.statusBanner!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.end,
+                style: TextStyle(
+                  fontSize: large ? 11.5 : 10,
+                  color: AppPalette.textSecondary,
+                ),
               ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _TabletQuickBtn extends StatelessWidget {
+  final IconData icon;
+  final bool active;
+  final Color activeColor;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _TabletQuickBtn({
+    required this.icon,
+    required this.active,
+    required this.activeColor,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: retroPanelDecoration(
+            color: active
+                ? activeColor.withValues(alpha: 0.22)
+                : AppPalette.surface,
+            borderColor: active ? activeColor : AppPalette.borderSubtle,
+            borderWidth: active ? 1.5 : 1.2,
+            radius: 8,
+            hardShadowOffset: 1.5,
+          ),
+          child: Icon(
+            icon,
+            size: 18,
+            color: active ? activeColor : AppPalette.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Persistent 3-slot Reserved Hand panel displayed directly inside the landscape
+/// tablet right console so players see and tap their reserved Pokémon at a glance.
+class _InlineReservedPanel extends StatelessWidget {
+  final PlayerState player;
+  final Set<String> evolutionTargetIds;
+  final void Function(CardDef card) onTapCard;
+
+  const _InlineReservedPanel({
+    required this.player,
+    required this.evolutionTargetIds,
+    required this.onTapCard,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasReady = player.reserved.any(
+      (c) => canAfford(player, c) || evolutionTargetIds.contains(c.id),
+    );
+    return Container(
+      key: const Key('inline_reserved_panel'),
+      padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
+      decoration: retroPanelDecoration(
+        color: AppPalette.bgMid.withValues(alpha: 0.90),
+        borderColor: hasReady
+            ? AppPalette.emerald.withValues(alpha: 0.85)
+            : AppPalette.borderSubtle,
+        borderWidth: hasReady ? 1.5 : 1.2,
+        radius: 9,
+        hardShadowOffset: 2.0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.bookmark_rounded,
+                size: 16,
+                color: AppPalette.legendaryAccent,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                '我的预订区（${player.reserved.length}/$maxReserved）',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w900,
+                  color: AppPalette.textPrimary,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  player.reserved.isEmpty ? '点选普通卡或牌库预订 +1大师球' : '点卡即可捕捉',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    color: AppPalette.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final slotW = ((box.maxWidth - 16) / 3.0).clamp(56.0, 172.0);
+                final cardH = math.max(
+                  0.0,
+                  math.min(box.maxHeight, slotW * 1.48),
+                );
+                return Center(
+                  child: SizedBox(
+                    height: cardH,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < maxReserved; i++) ...[
+                          if (i > 0) const SizedBox(width: 8),
+                          Expanded(
+                            child: i < player.reserved.length
+                                ? Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      BoardCardTile(
+                                        key: Key(
+                                            'inline_res_${player.reserved[i].id}'),
+                                        card: player.reserved[i],
+                                        affordable: canAfford(
+                                            player, player.reserved[i]),
+                                        buyStatus: evaluateCardBuyStatus(
+                                          player,
+                                          player.reserved[i],
+                                        ),
+                                        isEvolutionTarget: evolutionTargetIds
+                                            .contains(player.reserved[i].id),
+                                        viewerBonuses: player.bonuses,
+                                        onTap: () =>
+                                            onTapCard(player.reserved[i]),
+                                      ),
+                                      if (player.blindReservedIds
+                                          .contains(player.reserved[i].id))
+                                        Positioned(
+                                          left: 4,
+                                          top: 24,
+                                          child: IgnorePointer(
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 4,
+                                                vertical: 1.5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xE6311D52),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                                border: Border.all(
+                                                  color:
+                                                      AppPalette.legendaryAccent,
+                                                  width: 0.9,
+                                                ),
+                                              ),
+                                              child: const Text(
+                                                '暗订',
+                                                style: TextStyle(
+                                                  fontSize: 8.5,
+                                                  fontWeight: FontWeight.w900,
+                                                  color: AppPalette.cardFace,
+                                                  height: 1.0,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  )
+                                : Container(
+                                    decoration: BoxDecoration(
+                                      color: AppPalette.surface
+                                          .withValues(alpha: 0.35),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: AppPalette.borderSubtle
+                                            .withValues(alpha: 0.7),
+                                        width: 1.1,
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          Icons.bookmark_border_rounded,
+                                          size: 20,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.22),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          '空位 ${i + 1}',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.white
+                                                .withValues(alpha: 0.32),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -979,6 +1434,8 @@ class _NormalTierRow extends StatelessWidget {
   final bool canReserveDeck;
   final TableAnchorRegistry anchors;
   final bool refillAnimEnabled;
+  final double deckWidth;
+  final double cardGap;
   final VoidCallback onTapDeck;
   final void Function(CardDef card) onTapCard;
 
@@ -991,6 +1448,8 @@ class _NormalTierRow extends StatelessWidget {
     required this.canReserveDeck,
     required this.anchors,
     required this.refillAnimEnabled,
+    this.deckWidth = 28.0,
+    this.cardGap = 4.0,
     required this.onTapDeck,
     required this.onTapCard,
   });
@@ -1006,12 +1465,13 @@ class _NormalTierRow extends StatelessWidget {
             stage: stage,
             remaining: deckRemaining,
             canReserve: canReserveDeck,
+            width: deckWidth,
             onTap: onTapDeck,
           ),
         ),
-        const SizedBox(width: 5),
+        SizedBox(width: cardGap + 1),
         for (var i = 0; i < deck.faceUp.length; i++) ...[
-          if (i > 0) const SizedBox(width: 4),
+          if (i > 0) SizedBox(width: cardGap),
           Expanded(
             child: KeyedSubtree(
               key: anchors.keyFor('slot_${stage}_$i'),
@@ -1019,13 +1479,13 @@ class _NormalTierRow extends StatelessWidget {
                   ? Container(
                       decoration: BoxDecoration(
                         color: AppPalette.surface.withValues(alpha: 0.35),
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: Colors.white10),
                       ),
                       alignment: Alignment.center,
                       child: const Text(
                         '已空',
-                        style: TextStyle(fontSize: 10, color: Colors.white24),
+                        style: TextStyle(fontSize: 11, color: Colors.white24),
                       ),
                     )
                   : CardRefillReveal(

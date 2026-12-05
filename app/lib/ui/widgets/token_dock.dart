@@ -1,6 +1,7 @@
 // Thumb-friendly GBA/Retro bottom dock: authentic 6-Pokéball supply picker,
 // contextual discard / free-evolution bars, and persistent trainer HUD strip.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +21,8 @@ class BottomTrainerDock extends StatelessWidget {
   final VoidCallback onOpenTeam;
   final Widget? localVideoPreview;
   final TableAnchorRegistry? anchors;
+  final bool tabletConsoleMode;
+  final bool inlineReservedVisible;
 
   const BottomTrainerDock({
     super.key,
@@ -28,6 +31,8 @@ class BottomTrainerDock extends StatelessWidget {
     required this.onOpenTeam,
     this.localVideoPreview,
     this.anchors,
+    this.tabletConsoleMode = false,
+    this.inlineReservedVisible = false,
   });
 
   void _haptic() {
@@ -44,92 +49,127 @@ class BottomTrainerDock extends StatelessWidget {
         : null;
     final myTurn = controller.isMyTurn;
 
-    Widget topBand;
-    if (myTurn && game.awaitingDiscard && viewer != null) {
-      topBand = _DiscardStrip(
-        player: viewer,
-        draft: controller.draftDiscard,
-        onAdjust: (t, d) {
-          _haptic();
-          controller.adjustDiscard(t, d);
-        },
-        onConfirm: () {
-          _haptic();
-          controller.confirmDiscard();
-        },
-      );
-    } else if (myTurn && game.awaitingEvolve && viewer != null) {
-      final evos = legalEvolutions(game, viewer);
-      topBand = _EvolutionStrip(
-        evolutions: evos,
-        onEvolve: (e) {
-          if (controller.hapticsEnabled) HapticFeedback.mediumImpact();
-          controller.dispatchAction(e);
-        },
-        onSkip: () {
-          _haptic();
-          controller.dispatchAction(const EndTurnAction());
-        },
-      );
-    } else {
-      topBand = _SupplyBallTray(
-        controller: controller,
-        anchors: anchors,
-        onTapBall: (c) {
-          _haptic();
-          unawaited(GameAudioManager.instance.playSfx(SfxCue.ballPick));
-          controller.toggleSupplyBall(c);
-        },
-        onConfirm: () {
-          _haptic();
-          controller.confirmDraftTake();
-        },
-        onClear: () {
-          _haptic();
-          controller.clearDraftTake();
-        },
-      );
-    }
+    return LayoutBuilder(
+      builder: (context, dockBox) {
+        final dockW = dockBox.maxWidth.isFinite ? dockBox.maxWidth : 400.0;
+        final roomyTablet = tabletConsoleMode && dockW >= 360.0;
+        final supplyBallSz = tabletConsoleMode
+            ? math.min(52.0, ((dockW - 44.0) / 6.0).clamp(34.0, 52.0))
+            : 40.0;
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-      decoration: BoxDecoration(
-        color: const Color(0xF5122620),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
-        border: Border(
-          top: BorderSide(
-            color: myTurn ? AppPalette.gold : AppPalette.borderSubtle,
-            width: myTurn ? 1.8 : 1.3,
+        Widget topBand;
+        if (myTurn && game.awaitingDiscard && viewer != null) {
+          topBand = _DiscardStrip(
+            player: viewer,
+            draft: controller.draftDiscard,
+            ballSize: roomyTablet ? 44.0 : 36.0,
+            onAdjust: (t, d) {
+              _haptic();
+              controller.adjustDiscard(t, d);
+            },
+            onConfirm: () {
+              _haptic();
+              controller.confirmDiscard();
+            },
+          );
+        } else if (myTurn && game.awaitingEvolve && viewer != null) {
+          final evos = legalEvolutions(game, viewer);
+          topBand = _EvolutionStrip(
+            evolutions: evos,
+            onEvolve: (e) {
+              if (controller.hapticsEnabled) HapticFeedback.mediumImpact();
+              controller.dispatchAction(e);
+            },
+            onSkip: () {
+              _haptic();
+              controller.dispatchAction(const EndTurnAction());
+            },
+          );
+        } else {
+          topBand = _SupplyBallTray(
+            controller: controller,
+            anchors: anchors,
+            ballSize: supplyBallSz,
+            showBallNames: roomyTablet,
+            onTapBall: (c) {
+              _haptic();
+              unawaited(GameAudioManager.instance.playSfx(SfxCue.ballPick));
+              controller.toggleSupplyBall(c);
+            },
+            onConfirm: () {
+              _haptic();
+              controller.confirmDraftTake();
+            },
+            onClear: () {
+              _haptic();
+              controller.clearDraftTake();
+            },
+          );
+        }
+
+        return Container(
+          padding: EdgeInsets.fromLTRB(
+            roomyTablet ? 10 : 8,
+            roomyTablet ? 10 : 6,
+            roomyTablet ? 10 : 8,
+            roomyTablet ? 10 : 6,
           ),
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0xAA050C09),
-            offset: Offset(0, -2.5),
-            blurRadius: 0,
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          topBand,
-          if (viewer != null) ...[
-            const SizedBox(height: 6),
-            KeyedSubtree(
-              key: anchors?.keyFor('player_${controller.viewerIndex}'),
-              child: _MyTrainerStatusRow(
-                player: viewer,
-                isMyTurn: myTurn,
-                localVideoPreview:
-                    controller.localCameraOn ? localVideoPreview : null,
-                onOpenReserved: onOpenReserved,
-                onOpenTeam: onOpenTeam,
+          decoration: tabletConsoleMode
+              ? retroPanelDecoration(
+                  color: const Color(0xF5122620),
+                  borderColor:
+                      myTurn ? AppPalette.gold : AppPalette.borderSubtle,
+                  borderWidth: myTurn ? 2.0 : 1.4,
+                  radius: 10,
+                  glowColor: myTurn ? AppPalette.gold : null,
+                  hardShadowOffset: 2.5,
+                )
+              : BoxDecoration(
+                  color: const Color(0xF5122620),
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(10)),
+                  border: Border(
+                    top: BorderSide(
+                      color: myTurn ? AppPalette.gold : AppPalette.borderSubtle,
+                      width: myTurn ? 1.8 : 1.3,
+                    ),
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0xAA050C09),
+                      offset: Offset(0, -2.5),
+                      blurRadius: 0,
+                    ),
+                  ],
+                ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              KeyedSubtree(
+                key: anchors?.keyFor('bank_tray'),
+                child: topBand,
               ),
-            ),
-          ],
-        ],
-      ),
+              if (viewer != null) ...[
+                SizedBox(height: roomyTablet ? 10 : 6),
+                KeyedSubtree(
+                  key: anchors?.keyFor('player_${controller.viewerIndex}'),
+                  child: _MyTrainerStatusRow(
+                    player: viewer,
+                    isMyTurn: myTurn,
+                    largeLayout: roomyTablet,
+                    hideReservedPill: inlineReservedVisible,
+                    anchors: anchors,
+                    localVideoPreview:
+                        controller.localCameraOn ? localVideoPreview : null,
+                    onOpenReserved: onOpenReserved,
+                    onOpenTeam: onOpenTeam,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -137,6 +177,8 @@ class BottomTrainerDock extends StatelessWidget {
 class _SupplyBallTray extends StatelessWidget {
   final GameSessionController controller;
   final TableAnchorRegistry? anchors;
+  final double ballSize;
+  final bool showBallNames;
   final void Function(BallColor) onTapBall;
   final VoidCallback onConfirm;
   final VoidCallback onClear;
@@ -144,6 +186,8 @@ class _SupplyBallTray extends StatelessWidget {
   const _SupplyBallTray({
     required this.controller,
     this.anchors,
+    this.ballSize = 40.0,
+    this.showBallNames = false,
     required this.onTapBall,
     required this.onConfirm,
     required this.onClear,
@@ -223,23 +267,39 @@ class _SupplyBallTray extends StatelessWidget {
             ),
           ),
         Row(
-          key: anchors?.keyFor('bank_tray'),
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
             for (final c in colorOrder)
               KeyedSubtree(
                 key: anchors?.keyFor('bank_${c.key}'),
-                child: PokeBallOrb(
-                  key: Key('supply_${c.key}'),
-                  token: PayableToken.fromBallColor(c),
-                  size: 40,
-                  count: pool.ofColor(c),
-                  selected: draft.contains(c),
-                  selectedBadge: draft.contains(c) ? (takeTwo ? 2 : 1) : null,
-                  enabled: myTurn &&
-                      !controller.game.awaitingDiscard &&
-                      !controller.game.awaitingEvolve,
-                  onTap: () => onTapBall(c),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    PokeBallOrb(
+                      key: Key('supply_${c.key}'),
+                      token: PayableToken.fromBallColor(c),
+                      size: ballSize,
+                      count: pool.ofColor(c),
+                      selected: draft.contains(c),
+                      selectedBadge:
+                          draft.contains(c) ? (takeTwo ? 2 : 1) : null,
+                      enabled: myTurn &&
+                          !controller.game.awaitingDiscard &&
+                          !controller.game.awaitingEvolve,
+                      onTap: () => onTapBall(c),
+                    ),
+                    if (showBallNames) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        visualOfColor(c).ballTypeZh,
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          color: AppPalette.textSecondary,
+                          height: 1.0,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             // Master ball (informational; acquired only via reserving).
@@ -247,12 +307,28 @@ class _SupplyBallTray extends StatelessWidget {
               key: anchors?.keyFor('bank_master'),
               child: Tooltip(
                 message: '大师球仅可通过预订普通卡获得',
-                child: PokeBallOrb(
-                  key: const Key('supply_master'),
-                  token: PayableToken.master,
-                  size: 40,
-                  count: pool.master,
-                  enabled: true,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    PokeBallOrb(
+                      key: const Key('supply_master'),
+                      token: PayableToken.master,
+                      size: ballSize,
+                      count: pool.master,
+                      enabled: true,
+                    ),
+                    if (showBallNames) ...[
+                      const SizedBox(height: 3),
+                      const Text(
+                        '大师球',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          color: AppPalette.legendaryAccent,
+                          height: 1.0,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
@@ -266,12 +342,14 @@ class _SupplyBallTray extends StatelessWidget {
 class _DiscardStrip extends StatelessWidget {
   final PlayerState player;
   final TokenPool draft;
+  final double ballSize;
   final void Function(PayableToken, int) onAdjust;
   final VoidCallback onConfirm;
 
   const _DiscardStrip({
     required this.player,
     required this.draft,
+    this.ballSize = 36.0,
     required this.onAdjust,
     required this.onConfirm,
   });
@@ -346,7 +424,7 @@ class _DiscardStrip extends StatelessWidget {
                     onLongPress: draft[t] > 0 ? () => onAdjust(t, -1) : null,
                     child: PokeBallOrb(
                       token: t,
-                      size: 36,
+                      size: ballSize,
                       count: player.tokens[t] - draft[t],
                       selected: draft[t] > 0,
                       selectedBadge: draft[t] > 0 ? draft[t] : null,
@@ -483,6 +561,9 @@ class _EvolutionStrip extends StatelessWidget {
 class _MyTrainerStatusRow extends StatelessWidget {
   final PlayerState player;
   final bool isMyTurn;
+  final bool largeLayout;
+  final bool hideReservedPill;
+  final TableAnchorRegistry? anchors;
   final Widget? localVideoPreview;
   final VoidCallback onOpenReserved;
   final VoidCallback onOpenTeam;
@@ -490,6 +571,9 @@ class _MyTrainerStatusRow extends StatelessWidget {
   const _MyTrainerStatusRow({
     required this.player,
     required this.isMyTurn,
+    this.largeLayout = false,
+    this.hideReservedPill = false,
+    this.anchors,
     required this.localVideoPreview,
     required this.onOpenReserved,
     required this.onOpenTeam,
@@ -498,27 +582,37 @@ class _MyTrainerStatusRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+      padding: EdgeInsets.symmetric(
+        horizontal: largeLayout ? 10 : 7,
+        vertical: largeLayout ? 7 : 5,
+      ),
       decoration: retroPanelDecoration(
         color: AppPalette.surface,
         borderColor: isMyTurn
             ? AppPalette.gold
             : AppPalette.borderSubtle,
         borderWidth: isMyTurn ? 1.6 : 1.1,
-        radius: 7,
+        radius: largeLayout ? 8 : 7,
         hardShadowOffset: 1.5,
       ),
       child: Row(
         children: [
           if (localVideoPreview != null) ...[
             ClipOval(
-              child: SizedBox(width: 34, height: 34, child: localVideoPreview!),
+              child: SizedBox(
+                width: largeLayout ? 42 : 34,
+                height: largeLayout ? 42 : 34,
+                child: localVideoPreview!,
+              ),
             ),
             const SizedBox(width: 6),
           ],
           // Score pill.
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+            padding: EdgeInsets.symmetric(
+              horizontal: largeLayout ? 10 : 7,
+              vertical: largeLayout ? 5 : 3.5,
+            ),
             decoration: BoxDecoration(
               color: AppPalette.gold.withValues(alpha: 0.16),
               borderRadius: BorderRadius.circular(6),
@@ -532,17 +626,17 @@ class _MyTrainerStatusRow extends StatelessWidget {
               children: [
                 Text(
                   '${player.points}',
-                  style: const TextStyle(
-                    fontSize: 16,
+                  style: TextStyle(
+                    fontSize: largeLayout ? 20 : 16,
                     fontWeight: FontWeight.w900,
                     color: AppPalette.gold,
                     height: 1.0,
                   ),
                 ),
-                const Text(
+                Text(
                   '/18分',
                   style: TextStyle(
-                    fontSize: 8.5,
+                    fontSize: largeLayout ? 10 : 8.5,
                     color: AppPalette.textSecondary,
                     height: 1.05,
                   ),
@@ -550,8 +644,8 @@ class _MyTrainerStatusRow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 5),
-          // 5 colors (token orb + permanent discount) + master token.
+          SizedBox(width: largeLayout ? 8 : 5),
+          // 5 colors (token orb + permanent discount) + master token (orb keyed for centered FX landing!).
           Expanded(
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -561,31 +655,43 @@ class _MyTrainerStatusRow extends StatelessWidget {
                     token: PayableToken.fromBallColor(c),
                     tokens: player.tokens.ofColor(c),
                     bonus: player.bonuses[c],
+                    large: largeLayout,
+                    orbAnchorKey: anchors?.keyFor('my_token_${c.key}'),
                   ),
                 _MyResourceCol(
                   token: PayableToken.master,
                   tokens: player.tokens.master,
                   bonus: null,
+                  large: largeLayout,
+                  orbAnchorKey: anchors?.keyFor('my_token_master'),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 5),
-          // Reserved & Team quick drawer pills.
+          SizedBox(width: largeLayout ? 8 : 5),
+          // Reserved & Team quick drawer pills (on landscape tablet, Reserved is shown inline!).
           Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _DrawerPill(
-                key: const Key('open_reserved_btn'),
-                label: '预订 ${player.reserved.length}/3',
-                highlight: player.reserved.any((c) => canAfford(player, c)),
-                onTap: onOpenReserved,
-              ),
-              const SizedBox(height: 3),
+              if (!hideReservedPill) ...[
+                KeyedSubtree(
+                  key: anchors?.keyFor('my_reserved_tray'),
+                  child: _DrawerPill(
+                    key: const Key('open_reserved_btn'),
+                    label: '预订 ${player.reserved.length}/3',
+                    highlight: player.reserved.any((c) => canAfford(player, c)),
+                    large: largeLayout,
+                    onTap: onOpenReserved,
+                  ),
+                ),
+                const SizedBox(height: 3),
+              ],
               _DrawerPill(
                 key: const Key('open_team_btn'),
                 label: '队伍 ${player.purchased.length}',
                 highlight: false,
+                large: largeLayout,
+                tall: hideReservedPill,
                 onTap: onOpenTeam,
               ),
             ],
@@ -600,53 +706,59 @@ class _MyResourceCol extends StatelessWidget {
   final PayableToken token;
   final int tokens;
   final int? bonus;
+  final bool large;
+  final Key? orbAnchorKey;
 
   const _MyResourceCol({
     required this.token,
     required this.tokens,
     required this.bonus,
+    this.large = false,
+    this.orbAnchorKey,
   });
 
   @override
   Widget build(BuildContext context) {
     final vis = visualOfToken(token);
+    final sz = large ? 27.0 : 22.0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Round ball token counter.
+        // Round ball token counter (directly keyed so ball-landing rings hit dead-center).
         Container(
-          width: 22,
-          height: 22,
+          key: orbAnchorKey,
+          width: sz,
+          height: sz,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: tokens > 0 ? vis.primary : vis.primary.withValues(alpha: 0.16),
             border: Border.all(
               color: tokens > 0 ? AppPalette.cardFace : Colors.white12,
-              width: tokens > 0 ? 1.1 : 0.8,
+              width: tokens > 0 ? 1.2 : 0.8,
             ),
           ),
           child: Text(
             '$tokens',
             style: TextStyle(
-              fontSize: 10.5,
+              fontSize: large ? 12.5 : 10.5,
               fontWeight: FontWeight.w900,
               color: tokens > 0 ? vis.onColor : Colors.white38,
               height: 1,
             ),
           ),
         ),
-        const SizedBox(height: 2),
+        SizedBox(height: large ? 3 : 2),
         // Square tag = permanent card discount (or 百搭 for master).
         Container(
-          width: 22,
-          height: 14,
+          width: sz,
+          height: large ? 17 : 14,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: (bonus != null && bonus! > 0)
                 ? vis.dark
                 : Colors.white.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(3.5),
+            borderRadius: BorderRadius.circular(4),
             border: Border.all(
               color: (bonus != null && bonus! > 0)
                   ? vis.light.withValues(alpha: 0.8)
@@ -657,7 +769,7 @@ class _MyResourceCol extends StatelessWidget {
           child: Text(
             bonus == null ? '百搭' : (bonus! > 0 ? '+$bonus' : '0'),
             style: TextStyle(
-              fontSize: bonus == null ? 7.5 : 8.5,
+              fontSize: bonus == null ? (large ? 9 : 7.5) : (large ? 10 : 8.5),
               fontWeight: FontWeight.w800,
               color: (bonus != null && bonus! > 0)
                   ? AppPalette.cardFace
@@ -674,12 +786,16 @@ class _MyResourceCol extends StatelessWidget {
 class _DrawerPill extends StatelessWidget {
   final String label;
   final bool highlight;
+  final bool large;
+  final bool tall;
   final VoidCallback onTap;
 
   const _DrawerPill({
     super.key,
     required this.label,
     required this.highlight,
+    this.large = false,
+    this.tall = false,
     required this.onTap,
   });
 
@@ -688,8 +804,10 @@ class _DrawerPill extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 58,
-        padding: const EdgeInsets.symmetric(vertical: 3.5),
+        width: large ? 70 : 58,
+        padding: EdgeInsets.symmetric(
+          vertical: tall ? 11 : (large ? 5 : 3.5),
+        ),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: highlight
@@ -704,7 +822,7 @@ class _DrawerPill extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 10,
+            fontSize: large ? 11.5 : 10,
             fontWeight: FontWeight.w800,
             color: highlight ? AppPalette.emerald : AppPalette.textPrimary,
             height: 1.05,

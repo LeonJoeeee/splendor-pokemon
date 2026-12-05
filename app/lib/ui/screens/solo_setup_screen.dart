@@ -113,8 +113,11 @@ class _SoloSetupScreenState extends State<SoloSetupScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('单机对战设置')),
       body: RetroFeltBackground(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: ListView(
+              padding: const EdgeInsets.all(20),
         children: [
           const Text(
             '训练家昵称',
@@ -304,6 +307,8 @@ class _SoloSetupScreenState extends State<SoloSetupScreen> {
             ),
           ),
         ],
+      ),
+      ),
       ),
       ),
     );

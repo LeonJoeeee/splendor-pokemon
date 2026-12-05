@@ -32,13 +32,17 @@ class PokeBallOrb extends StatelessWidget {
     final isEmpty = count != null && count! <= 0;
     final opacity = (!enabled || isEmpty) ? 0.36 : 1.0;
 
-    final orb = AnimatedContainer(
-      duration: const Duration(milliseconds: 160),
-      curve: Curves.easeOutCubic,
-      transform: Matrix4.translationValues(0, selected ? -6 : 0, 0),
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
+    final orb = SizedBox.square(
+      dimension: size,
+      child: AnimatedScale(
+        duration: const Duration(milliseconds: 150),
+        curve: Curves.easeOutCubic,
+        scale: selected ? 1.10 : 1.0,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.translationValues(0, selected ? -7 : 0, 0),
+          decoration: BoxDecoration(
         shape: BoxShape.circle,
         boxShadow: [
           if (selected)
@@ -114,6 +118,8 @@ class PokeBallOrb extends StatelessWidget {
               ),
             ),
         ],
+      ),
+      ),
       ),
     );
 
