@@ -156,6 +156,9 @@ class MultiplayerRoomController extends GameSessionController {
   bool get isOnline => true;
 
   @override
+  bool get canControlAiPace => isHost;
+
+  @override
   bool get isAiThinking =>
       _started && !game.isGameOver && game.currentPlayer.isAI;
 

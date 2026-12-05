@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Procedural copyright-free 16-bit retro-warm BGM & SFX synthesizer for Splendor: Pokémon.
+"""Authentic Game Boy (DMG-01) 8-bit chiptune BGM & SFX synthesizer for Splendor: Pokémon.
 
-Generates 100% original procedural audio assets (zero copyrighted melodies or samples):
-- 3 seamless OGG Vorbis BGM loops (`bgm_lobby.ogg`, `bgm_table.ogg`, `bgm_final_round.ogg`)
-- 10 crisp 22.05 kHz mono 16-bit WAV SFX (`sfx_*.wav`)
+Synthesizes 100% original retro 8-bit pocket-monster adventure music using classic
+4-channel handheld hardware architecture:
+  - CH1 (Lead):    25% / 50% duty square pulse wave with subtle pitch vibrato & grace slides
+  - CH2 (Harmony): 12.5% / 25% duty pulse counter-melody & crisp 16th-note chord arpeggios
+  - CH3 (Bass):    4-bit quantized Nintendo-style bouncy wave-channel bassline
+  - CH4 (Drums):   Hardware-style stepped LFSR pseudo-noise percussion (kick/snare/hi-hat)
+
+Outputs:
+  - 3 rich 16-bar seamless OGG Vorbis BGM loops (`bgm_lobby.ogg`, `bgm_table.ogg`, `bgm_final_round.ogg`)
+  - 10 crisp 22.05 kHz mono 16-bit 8-bit chiptune WAV SFX (`sfx_*.wav`)
 
 Requires only Python stdlib + numpy + ffmpeg.
 """
@@ -29,8 +36,8 @@ def midi_to_hz(note: float) -> float:
 
 def write_wav_mono16(path: Path, samples: np.ndarray, sr: int) -> None:
     peak = float(np.max(np.abs(samples))) if samples.size > 0 else 1.0
-    if peak > 0.96:
-        samples = samples * (0.94 / peak)
+    if peak > 0.95:
+        samples = samples * (0.92 / peak)
     pcm = np.clip(samples * 32767.0, -32768, 32767).astype(np.int16)
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as wf:
@@ -40,12 +47,19 @@ def write_wav_mono16(path: Path, samples: np.ndarray, sr: int) -> None:
         wf.writeframes(pcm.tobytes())
 
 
-def encode_ogg(samples: np.ndarray, out_path: Path, sr: int = SR_BGM, quality: int = 2) -> None:
-    # Subtle 12ms cross-edge fade for guaranteed click-free seamless looping
-    fade = min(int(sr * 0.012), samples.size // 8)
+def encode_ogg(samples: np.ndarray, out_path: Path, sr: int = SR_BGM, quality: int = 3) -> None:
+    # Normalize BGM cleanly to ~-15.5 dBFS RMS (capped at 0.88 peak) so 8-bit chiptune
+    # stays crisp and audible on phone speakers under GameAudioManager's 0.28 BGM mix.
+    samples = samples.copy()
+    rms = float(np.sqrt(np.mean(samples * samples))) if samples.size > 0 else 0.0
+    if rms > 1e-6:
+        gain = min(0.17 / rms, 0.88 / max(1e-6, float(np.max(np.abs(samples)))))
+        samples *= gain
+
+    # Mild 10ms edge fade for guaranteed click-free seamless looping
+    fade = min(int(sr * 0.010), samples.size // 8)
     if fade > 0:
         ramp = np.linspace(0.0, 1.0, fade, dtype=np.float64)
-        samples = samples.copy()
         samples[:fade] *= ramp
         samples[-fade:] *= ramp[::-1]
 
@@ -74,51 +88,57 @@ def encode_ogg(samples: np.ndarray, out_path: Path, sr: int = SR_BGM, quality: i
         tmp_wav.unlink(missing_ok=True)
 
 
-# ---------------- Waveform Primitives ----------------
-def osc_warm_pulse(phase: np.ndarray, duty: float = 0.35) -> np.ndarray:
-    """Band-softened retro pulse wave (2-harmonic warm tone, never harsh)."""
-    return (
-        0.65 * np.sin(phase)
-        + 0.25 * np.sin(2.0 * phase + duty * math.pi)
-        + 0.12 * np.sin(3.0 * phase)
-        + 0.05 * np.sin(5.0 * phase)
-    )
+# ---------------- Authentic Game Boy DMG-01 4-Channel Primitives ----------------
+def osc_gb_pulse(phase: np.ndarray, duty: float = 0.25, harmonics: int = 9) -> np.ndarray:
+    """Band-limited 8-bit Game Boy square/pulse wave (crisp & nostalgic, zero aliasing buzz)."""
+    out = np.zeros_like(phase)
+    # Fourier series of pulse wave with duty cycle d: sum_{k=1..H} (2/(k*pi)) * sin(k*pi*d) * cos(k*phase)
+    # Soft roll-off on upper harmonics preserves genuine 8-bit bite without ear fatigue on phone speakers.
+    for k in range(1, harmonics + 1):
+        coeff = (2.0 / (k * math.pi)) * math.sin(k * math.pi * duty)
+        if abs(coeff) < 1e-6:
+            continue
+        rolloff = 1.0 / (1.0 + (k / 7.5) ** 2)
+        out += coeff * rolloff * np.sin(k * phase)
+    return out
 
 
-def osc_triangle(phase: np.ndarray) -> np.ndarray:
-    return (2.0 / math.pi) * np.arcsin(np.sin(phase))
+def osc_gb_wave_bass(phase: np.ndarray) -> np.ndarray:
+    """4-bit quantized Game Boy CH3 wave-channel bass (punchy, warm triangle+square hybrid)."""
+    raw = (2.0 / math.pi) * np.arcsin(np.sin(phase)) * 0.75 + 0.30 * np.sin(2.0 * phase)
+    # Authentic 4-bit (16-level) DAC quantization
+    return np.round(raw * 7.5) / 7.5
 
 
-def osc_bell(phase: np.ndarray) -> np.ndarray:
-    return 0.65 * np.sin(phase) + 0.25 * np.sin(2.0 * phase) + 0.12 * np.sin(4.0 * phase)
-
-
-def adsr_env(n: int, sr: int, attack: float = 0.008, decay: float = 0.06, sustain: float = 0.55, release: float = 0.04) -> np.ndarray:
+def gb_env(n: int, sr: int, attack: float = 0.004, decay: float = 0.075, sustain: float = 0.45, release: float = 0.025) -> np.ndarray:
     a = min(n, max(1, int(sr * attack)))
     d = min(n - a, max(1, int(sr * decay)))
     r = min(n, max(1, int(sr * release)))
     s = max(0, n - a - d - r)
-    parts = [
-        np.linspace(0.0, 1.0, a, endpoint=False),
-        np.linspace(1.0, sustain, d, endpoint=False),
-        np.full(s, sustain),
-        np.linspace(sustain, 0.0, r),
-    ]
-    env = np.concatenate(parts)
+    env = np.concatenate(
+        [
+            np.linspace(0.0, 1.0, a, endpoint=False),
+            np.linspace(1.0, sustain, d, endpoint=False),
+            np.full(s, sustain),
+            np.linspace(sustain, 0.0, r),
+        ]
+    )
     if env.size < n:
         env = np.pad(env, (0, n - env.size))
     return env[:n]
 
 
-def add_note(
+def add_gb_note(
     buf: np.ndarray,
     sr: int,
     start_sec: float,
     dur_sec: float,
     midi: float,
     amp: float,
-    voice: str = "pulse",
-    release: float = 0.045,
+    channel: str = "pulse25",
+    sustain: float = 0.48,
+    vibrato: bool = False,
+    slide_from: float | None = None,
 ) -> None:
     i0 = int(round(start_sec * sr))
     n = int(round(dur_sec * sr))
@@ -128,314 +148,441 @@ def add_note(
     m = i1 - i0
     t = np.arange(m, dtype=np.float64) / sr
     hz = midi_to_hz(midi)
-    phase = 2.0 * math.pi * hz * t
-    if voice == "pulse":
-        vib = 1.0 + 0.003 * np.sin(2.0 * math.pi * 5.2 * t)
-        sig = osc_warm_pulse(2.0 * math.pi * hz * t * vib)
-        env = adsr_env(m, sr, attack=0.010, decay=0.08, sustain=0.52, release=release)
-    elif voice == "tri":
-        sig = osc_triangle(phase)
-        env = adsr_env(m, sr, attack=0.006, decay=0.05, sustain=0.72, release=release)
-    elif voice == "bell":
-        sig = osc_bell(phase)
-        env = np.exp(-t * 6.5) * np.minimum(1.0, t / 0.006)
+
+    if slide_from is not None:
+        hz0 = midi_to_hz(slide_from)
+        slide_t = np.minimum(1.0, t / min(0.045, dur_sec * 0.35))
+        freq = hz0 + (hz - hz0) * slide_t
+    else:
+        freq = np.full(m, hz, dtype=np.float64)
+
+    if vibrato:
+        # Authentic delayed GB vibrato (kicks in smoothly after 70ms)
+        vib_depth = 0.007 * np.clip((t - 0.07) / 0.08, 0.0, 1.0)
+        freq = freq * (1.0 + vib_depth * np.sin(2.0 * math.pi * 6.2 * t))
+
+    phase = 2.0 * math.pi * np.cumsum(freq) / sr
+
+    if channel == "pulse50":
+        sig = osc_gb_pulse(phase, duty=0.50, harmonics=9)
+        env = gb_env(m, sr, attack=0.004, decay=0.065, sustain=sustain, release=0.024)
+    elif channel == "pulse25":
+        sig = osc_gb_pulse(phase, duty=0.25, harmonics=9)
+        env = gb_env(m, sr, attack=0.003, decay=0.075, sustain=sustain, release=0.022)
+    elif channel == "pulse12":
+        sig = osc_gb_pulse(phase, duty=0.125, harmonics=11)
+        env = gb_env(m, sr, attack=0.002, decay=0.055, sustain=sustain * 0.72, release=0.018)
+    elif channel == "wave":
+        sig = osc_gb_wave_bass(phase)
+        env = gb_env(m, sr, attack=0.003, decay=0.045, sustain=0.78, release=0.020)
     else:
         sig = np.sin(phase)
-        env = adsr_env(m, sr, attack=0.008, decay=0.06, sustain=0.6, release=release)
+        env = gb_env(m, sr, attack=0.005, decay=0.06, sustain=sustain, release=0.025)
+
     buf[i0:i1] += sig * env * amp
 
 
-def add_percussion(buf: np.ndarray, sr: int, start_sec: float, kind: str, amp: float, rng: np.random.Generator) -> None:
+def add_gb_drum(
+    buf: np.ndarray,
+    sr: int,
+    start_sec: float,
+    kind: str,
+    amp: float,
+    rng: np.random.Generator,
+) -> None:
+    """Authentic stepped 8-bit Game Boy CH4 LFSR noise & pitch-drop kick."""
     i0 = int(round(start_sec * sr))
     if i0 >= buf.size:
         return
     if kind == "kick":
-        n = min(buf.size - i0, int(sr * 0.095))
+        n = min(buf.size - i0, int(sr * 0.085))
         t = np.arange(n, dtype=np.float64) / sr
-        freq = 125.0 * np.exp(-t * 28.0) + 42.0
+        freq = 165.0 * np.exp(-t * 34.0) + 46.0
         phase = 2.0 * math.pi * np.cumsum(freq) / sr
-        sig = np.sin(phase) * np.exp(-t * 22.0)
+        sig = osc_gb_wave_bass(phase) * np.exp(-t * 24.0)
         buf[i0 : i0 + n] += sig * amp
     elif kind == "hat":
-        n = min(buf.size - i0, int(sr * 0.035))
+        n = min(buf.size - i0, int(sr * 0.032))
         t = np.arange(n, dtype=np.float64) / sr
-        noise = rng.standard_normal(n)
-        # Simple high-pass difference filter for crisp chiptune hat
+        # Sample-and-hold stepped binary noise (classic GB LFSR hiss)
+        step = 3
+        raw = rng.choice([-1.0, 1.0], size=(n + step - 1) // step)
+        noise = np.repeat(raw, step)[:n]
         hp = np.diff(noise, prepend=0.0)
-        buf[i0 : i0 + n] += hp * np.exp(-t * 85.0) * amp * 0.45
+        buf[i0 : i0 + n] += hp * np.exp(-t * 95.0) * amp * 0.36
     elif kind == "snare":
-        n = min(buf.size - i0, int(sr * 0.08))
+        n = min(buf.size - i0, int(sr * 0.090))
         t = np.arange(n, dtype=np.float64) / sr
-        noise = rng.standard_normal(n)
-        body = np.sin(2.0 * math.pi * 190.0 * t) * np.exp(-t * 36.0)
-        buf[i0 : i0 + n] += (noise * np.exp(-t * 32.0) * 0.5 + body * 0.6) * amp
+        step = 5
+        raw = rng.choice([-1.0, 1.0], size=(n + step - 1) // step)
+        noise = np.repeat(raw, step)[:n]
+        body = osc_gb_pulse(2.0 * math.pi * (210.0 * np.exp(-t * 18.0)) * t, duty=0.5, harmonics=5)
+        buf[i0 : i0 + n] += (noise * np.exp(-t * 32.0) * 0.42 + body * np.exp(-t * 38.0) * 0.40) * amp
 
 
-# ---------------- 3 Original Seamless BGM Loops ----------------
+def add_arp_chord(
+    buf: np.ndarray,
+    sr: int,
+    start_sec: float,
+    dur_sec: float,
+    notes: list[int],
+    amp: float,
+    step_sec: float,
+    channel: str = "pulse12",
+) -> None:
+    """Fast 8-bit chiptune chord arpeggio (classic Game Boy harmonic shimmer)."""
+    t = 0.0
+    idx = 0
+    while t < dur_sec - 1e-4:
+        d = min(step_sec * 0.90, dur_sec - t)
+        add_gb_note(buf, sr, start_sec + t, d, notes[idx % len(notes)], amp, channel=channel, sustain=0.35)
+        t += step_sec
+        idx += 1
+
+
+# ---------------- 3 Authentic 8-Bit Pocket-Monster Adventure BGM Loops ----------------
 def build_bgm_lobby() -> np.ndarray:
-    """Cozy sunny pentatonic town theme (108 BPM, 8 bars = ~17.8s)."""
-    bpm = 108.0
-    step = 60.0 / bpm / 2.0  # eighth note
-    total_steps = 64  # 8 bars of 4/4
-    buf = np.zeros(int(round(total_steps * step * SR_BGM)), dtype=np.float64)
-    rng = np.random.default_rng(101)
+    """Bright nostalgic 8-bit Starting Town / Adventure March (G major, 122 BPM, 16 bars = ~31.5s)."""
+    bpm = 122.0
+    e = 60.0 / bpm / 2.0  # eighth note
+    total_e = 128  # 16 bars of 4/4
+    buf = np.zeros(int(round(total_e * e * SR_BGM)), dtype=np.float64)
+    rng = np.random.default_rng(1996)
 
-    # Chord progression: Cmaj7 - Am7 - Fmaj7 - G6 (repeated twice with gentle variation)
+    # Chord progression (16 bars: cheerful A-section + heartwarming B-section)
+    # G -> D/F# -> Em -> Bm | C -> G/B -> Am -> D7 | G -> B7 -> Em -> G7 | C -> D -> G -> D7
     chords = [
-        (48, [60, 64, 67, 71]),  # C
-        (45, [57, 60, 64, 67]),  # Am
-        (41, [53, 57, 60, 64]),  # F
-        (43, [55, 59, 62, 67]),  # G
-        (48, [60, 64, 67, 72]),  # C
-        (45, [57, 60, 64, 69]),  # Am
-        (41, [53, 57, 60, 67]),  # Fadd9
-        (43, [55, 59, 62, 67]),  # G
+        [67, 71, 74], [66, 69, 74], [64, 67, 71], [62, 66, 71],
+        [60, 64, 67], [59, 62, 67], [57, 60, 64], [62, 66, 69],
+        [67, 71, 74], [66, 71, 75], [64, 67, 71], [65, 67, 71],
+        [60, 64, 67], [62, 66, 69], [67, 71, 74], [62, 66, 69],
     ]
-    # Original relaxed melody (step_idx, midi, len_steps)
-    melody = [
-        (0, 72, 2), (2, 74, 1), (3, 76, 2), (5, 79, 2), (7, 76, 1),
-        (8, 74, 2), (10, 72, 2), (12, 69, 3), (15, 72, 1),
-        (16, 74, 2), (18, 76, 1), (19, 74, 2), (21, 72, 2), (23, 69, 1),
-        (24, 67, 3), (28, 71, 2), (30, 74, 2),
-        (32, 76, 2), (34, 79, 2), (36, 81, 2), (38, 79, 2),
-        (40, 76, 2), (42, 74, 1), (43, 72, 2), (45, 74, 3),
-        (48, 72, 2), (50, 74, 1), (51, 76, 2), (53, 72, 2), (55, 69, 1),
-        (56, 71, 3), (60, 74, 2), (62, 72, 2),
+    basses = [
+        43, 42, 40, 47, 48, 47, 45, 50,
+        43, 47, 40, 43, 48, 50, 43, 50,
     ]
-    for bar, (bass, arp) in enumerate(chords):
-        b0 = bar * 8
-        add_note(buf, SR_BGM, b0 * step, 3.6 * step, bass, 0.22, voice="tri")
-        add_note(buf, SR_BGM, (b0 + 4) * step, 3.6 * step, bass + 7, 0.16, voice="tri")
-        for s in range(8):
-            note = arp[s % len(arp)]
-            add_note(buf, SR_BGM, (b0 + s) * step, 0.9 * step, note, 0.085, voice="bell")
+
+    # Catchy 8-bit pocket-town melody (start_eighth, dur_eighths, midi)
+    lead = [
+        # Bars 1-4 (A1: cheerful sunlit adventure motif)
+        (0, 1.5, 74), (1.5, 0.5, 76), (2, 1, 79), (3, 1, 78), (4, 1.5, 76), (5.5, 0.5, 74), (6, 2, 71),
+        (8, 1.5, 74), (9.5, 0.5, 76), (10, 1, 78), (11, 1, 81), (12, 3.5, 79),
+        (16, 1.5, 76), (17.5, 0.5, 79), (18, 1, 83), (19, 1, 81), (20, 1.5, 79), (21.5, 0.5, 76), (22, 2, 74),
+        (24, 1, 71), (25, 1, 74), (26, 1, 76), (27, 1, 78), (28, 3.5, 74),
+        # Bars 5-8 (A2: bright answer resolving home)
+        (32, 1.5, 76), (33.5, 0.5, 74), (34, 1, 72), (35, 1, 74), (36, 1.5, 76), (37.5, 0.5, 79), (38, 2, 76),
+        (40, 1.5, 74), (41.5, 0.5, 71), (42, 1, 67), (43, 1, 71), (44, 3.5, 74),
+        (48, 1, 72), (49, 1, 74), (50, 1, 76), (51, 1, 79), (52, 1.5, 81), (53.5, 0.5, 79), (54, 2, 78),
+        (56, 1, 74), (57, 1, 76), (58, 1, 78), (59, 1, 81), (60, 3.5, 78),
+        # Bars 9-12 (B1: heroic bridge lifting higher)
+        (64, 1.5, 79), (65.5, 0.5, 81), (66, 1, 83), (67, 1, 79), (68, 2, 74), (70, 2, 79),
+        (72, 1.5, 78), (73.5, 0.5, 79), (74, 1, 81), (75, 1, 78), (76, 3.5, 75),
+        (80, 1.5, 76), (81.5, 0.5, 78), (82, 1, 79), (83, 1, 83), (84, 1.5, 81), (85.5, 0.5, 79), (86, 2, 76),
+        (88, 1.5, 74), (89.5, 0.5, 76), (90, 1, 77), (91, 1, 79), (92, 3.5, 83),
+        # Bars 13-16 (B2: joyful turnaround back to Bar 1)
+        (96, 1.5, 84), (97.5, 0.5, 83), (98, 1, 81), (99, 1, 79), (100, 1.5, 76), (101.5, 0.5, 79), (102, 2, 84),
+        (104, 1.5, 83), (105.5, 0.5, 81), (106, 1, 79), (107, 1, 78), (108, 2, 81), (110, 2, 78),
+        (112, 1.5, 79), (113.5, 0.5, 78), (114, 1, 79), (115, 1, 83), (116, 3.5, 79),
+        (120, 1, 74), (121, 1, 76), (122, 1, 78), (123, 1, 79), (124, 1.5, 81), (125.5, 0.5, 79), (126, 1.8, 78),
+    ]
+
+    for pos, dur, midi in lead:
+        add_gb_note(buf, SR_BGM, pos * e, dur * e * 0.90, midi, 0.23, channel="pulse25", sustain=0.52, vibrato=(dur >= 2.0))
+        # Subtle 8-bit echo / harmony third on sustained notes
+        if dur >= 2.0:
+            add_gb_note(buf, SR_BGM, (pos + 0.5) * e, (dur - 0.5) * e * 0.85, midi - 5, 0.08, channel="pulse12", sustain=0.35)
+
+    for bar in range(16):
+        t_bar = bar * 8 * e
+        ch = chords[bar]
+        bass_root = basses[bar]
+        # Classic Game Boy bouncy oom-pah / walking 4-bit bass
+        bass_pat = [
+            (0, bass_root), (2, bass_root + 7), (4, bass_root), (6, bass_root + 7), (7, bass_root + 5),
+        ]
+        for off, bn in bass_pat:
+            add_gb_note(buf, SR_BGM, t_bar + off * e, e * 0.85, bn, 0.24, channel="wave")
+
+        # Gentle 8-bit harmony offbeat stabs + arpeggio fill every 4th bar
+        if bar % 4 == 3:
+            add_arp_chord(buf, SR_BGM, t_bar, 8 * e, ch, 0.095, step_sec=e * 0.5, channel="pulse12")
+        else:
+            for beat in (1, 3, 5, 7):
+                add_gb_note(buf, SR_BGM, t_bar + beat * e, e * 0.65, ch[beat % 3], 0.09, channel="pulse12", sustain=0.25)
+
+        # Light marching handheld percussion
+        add_gb_drum(buf, SR_BGM, t_bar + 0 * e, "kick", 0.19, rng)
+        add_gb_drum(buf, SR_BGM, t_bar + 2 * e, "hat", 0.10, rng)
+        add_gb_drum(buf, SR_BGM, t_bar + 4 * e, "snare", 0.14, rng)
+        add_gb_drum(buf, SR_BGM, t_bar + 6 * e, "hat", 0.10, rng)
         if bar % 2 == 1:
-            add_percussion(buf, SR_BGM, (b0 + 6) * step, "hat", 0.05, rng)
+            add_gb_drum(buf, SR_BGM, t_bar + 7 * e, "snare", 0.10, rng)
 
-    for s_idx, midi, dur in melody:
-        add_note(buf, SR_BGM, s_idx * step, dur * step * 0.92, midi, 0.21, voice="pulse")
-
-    return buf * 0.72
+    return buf * 0.62
 
 
 def build_bgm_table() -> np.ndarray:
-    """Upbeat adventurous strategy theme (124 BPM, 16 bars = ~31s)."""
-    bpm = 124.0
-    step = 60.0 / bpm / 2.0  # eighth note
-    total_steps = 128
-    buf = np.zeros(int(round(total_steps * step * SR_BGM)), dtype=np.float64)
-    rng = np.random.default_rng(202)
+    """Energetic 8-bit Route / Trainer-Duel Adventure theme (C major / A minor, 138 BPM, 16 bars = ~27.8s)."""
+    bpm = 138.0
+    e = 60.0 / bpm / 2.0
+    total_e = 128
+    buf = np.zeros(int(round(total_e * e * SR_BGM)), dtype=np.float64)
+    rng = np.random.default_rng(1998)
 
-    # G major adventurous progression (16 bars)
+    # Classic upbeat handheld adventure/battle harmony (16 bars)
+    # C -> G -> Am -> Em | F -> C -> Dm -> G7 | Am -> F -> G -> C | Dm -> Em -> F -> G7
     chords = [
-        (43, [62, 67, 71, 74]),  # G
-        (42, [62, 66, 69, 74]),  # D/F#
-        (40, [59, 64, 67, 71]),  # Em
-        (38, [57, 62, 66, 69]),  # D
-        (48, [60, 64, 67, 72]),  # C
-        (43, [59, 62, 67, 71]),  # G
-        (45, [57, 60, 64, 69]),  # Am
-        (38, [57, 62, 66, 69]),  # D
-    ] * 2
-
-    # Section A (bars 0..7) + Section B lift (bars 8..15)
-    melody = [
-        # A
-        (0, 74, 1.5), (2, 76, 1), (3, 79, 2), (5, 78, 1), (6, 74, 2),
-        (8, 76, 1.5), (10, 74, 1), (11, 71, 2), (14, 74, 2),
-        (16, 76, 1.5), (18, 79, 1.5), (20, 81, 2), (22, 79, 2),
-        (24, 78, 3), (28, 76, 1), (29, 74, 2), (31, 71, 1),
-        (32, 72, 2), (34, 74, 1), (35, 76, 2), (37, 79, 2), (39, 76, 1),
-        (40, 74, 2), (42, 71, 2), (44, 74, 3),
-        (48, 72, 1.5), (50, 76, 1.5), (52, 74, 2), (54, 72, 2),
-        (56, 74, 4), (60, 78, 2), (62, 76, 2),
-        # B (higher heroic motif)
-        (64, 79, 2), (66, 81, 1), (67, 83, 2), (69, 81, 1), (70, 79, 2),
-        (72, 78, 2), (74, 76, 1), (75, 74, 3), (78, 76, 2),
-        (80, 79, 2), (82, 83, 2), (84, 86, 2), (86, 83, 2),
-        (88, 81, 3), (92, 79, 2), (94, 78, 2),
-        (96, 76, 2), (98, 79, 2), (100, 81, 2), (102, 79, 2),
-        (104, 76, 2), (106, 74, 2), (108, 71, 3),
-        (112, 72, 1.5), (114, 74, 1.5), (116, 76, 2), (118, 79, 2),
-        (120, 78, 3), (124, 76, 2), (126, 74, 2),
+        [60, 64, 67], [59, 62, 67], [57, 60, 64], [55, 59, 64],
+        [53, 57, 60], [60, 64, 67], [62, 65, 69], [59, 62, 67],
+        [57, 60, 64], [53, 57, 60], [55, 59, 62], [60, 64, 67],
+        [62, 65, 69], [64, 67, 71], [65, 69, 72], [67, 71, 74],
+    ]
+    basses = [
+        48, 43, 45, 40, 41, 48, 50, 43,
+        45, 41, 43, 48, 50, 52, 53, 43,
     ]
 
-    for bar, (bass, arp) in enumerate(chords):
-        b0 = bar * 8
-        # Bouncy root-fifth bass line
-        add_note(buf, SR_BGM, (b0 + 0) * step, 1.7 * step, bass, 0.23, voice="tri")
-        add_note(buf, SR_BGM, (b0 + 2) * step, 1.2 * step, bass + 12, 0.14, voice="tri")
-        add_note(buf, SR_BGM, (b0 + 4) * step, 1.7 * step, bass + 7, 0.20, voice="tri")
-        add_note(buf, SR_BGM, (b0 + 6) * step, 1.4 * step, bass + 12, 0.14, voice="tri")
+    # Heroic, driving 8-bit Trainer adventure melody
+    lead = [
+        # Bars 1-4 (A1: crisp heroic call)
+        (0, 1, 72), (1, 1, 76), (2, 1.5, 79), (3.5, 0.5, 81), (4, 1, 79), (5, 1, 76), (6, 2, 74),
+        (8, 1, 71), (9, 1, 74), (10, 1.5, 79), (11.5, 0.5, 77), (12, 1, 76), (13, 1, 74), (14, 2, 72),
+        (16, 1, 69), (17, 1, 72), (18, 1.5, 76), (19.5, 0.5, 79), (20, 1, 81), (21, 1, 79), (22, 2, 76),
+        (24, 1.5, 74), (25.5, 0.5, 76), (26, 1, 79), (27, 1, 76), (28, 3.5, 74),
+        # Bars 5-8 (A2: soaring lift)
+        (32, 1.5, 77), (33.5, 0.5, 76), (34, 1, 77), (35, 1, 81), (36, 2, 84), (38, 2, 81),
+        (40, 1.5, 79), (41.5, 0.5, 76), (42, 1, 72), (43, 1, 76), (44, 3.5, 79),
+        (48, 1, 74), (49, 1, 77), (50, 1, 81), (51, 1, 79), (52, 1, 77), (53, 1, 76), (54, 2, 74),
+        (56, 1, 79), (57, 0.5, 77), (57.5, 0.5, 76), (58, 1, 74), (59, 1, 76), (60, 3.5, 79),
+        # Bars 9-12 (B1: energetic battle-route push in Am -> F -> G -> C)
+        (64, 1, 81), (65, 1, 76), (66, 1, 81), (67, 1, 84), (68, 1.5, 83), (69.5, 0.5, 81), (70, 2, 79),
+        (72, 1, 77), (73, 1, 72), (74, 1, 77), (75, 1, 81), (76, 1.5, 79), (77.5, 0.5, 77), (78, 2, 76),
+        (80, 1, 74), (81, 1, 79), (82, 1, 83), (83, 1, 81), (84, 1, 79), (85, 1, 77), (86, 2, 74),
+        (88, 1.5, 76), (89.5, 0.5, 79), (90, 1, 84), (91, 1, 83), (92, 3.5, 84),
+        # Bars 13-16 (B2: classic 8-bit climbing cadence back to bar 1)
+        (96, 1.5, 86), (97.5, 0.5, 84), (98, 1, 81), (99, 1, 77), (100, 1.5, 81), (101.5, 0.5, 79), (102, 2, 77),
+        (104, 1.5, 83), (105.5, 0.5, 81), (106, 1, 79), (107, 1, 76), (108, 1.5, 79), (109.5, 0.5, 77), (110, 2, 76),
+        (112, 1, 77), (113, 1, 81), (114, 1, 84), (115, 1, 86), (116, 2, 84), (118, 2, 81),
+        (120, 1, 79), (121, 1, 81), (122, 1, 83), (123, 1, 84), (124, 1.5, 86), (125.5, 0.5, 83), (126, 1.8, 79),
+    ]
 
-        for s in range(8):
-            add_note(buf, SR_BGM, (b0 + s) * step, 0.75 * step, arp[s % 4], 0.075, voice="bell")
+    for pos, dur, midi in lead:
+        add_gb_note(buf, SR_BGM, pos * e, dur * e * 0.88, midi, 0.22, channel="pulse25", sustain=0.50, vibrato=(dur >= 2.0))
 
-        add_percussion(buf, SR_BGM, (b0 + 0) * step, "kick", 0.22, rng)
-        add_percussion(buf, SR_BGM, (b0 + 4) * step, "kick", 0.18, rng)
-        add_percussion(buf, SR_BGM, (b0 + 2) * step, "hat", 0.08, rng)
-        add_percussion(buf, SR_BGM, (b0 + 6) * step, "hat", 0.08, rng)
-        if bar % 2 == 1:
-            add_percussion(buf, SR_BGM, (b0 + 7) * step, "hat", 0.06, rng)
+    # Counter-melody / octave-bounce harmony in CH2
+    for bar in range(16):
+        t_bar = bar * 8 * e
+        ch = chords[bar]
+        br = basses[bar]
 
-    for s_idx, midi, dur in melody:
-        add_note(buf, SR_BGM, s_idx * step, dur * step * 0.88, midi, 0.22, voice="pulse")
+        # Driving 8-bit octave bassline (iconic GB route/duel feel!)
+        for step_i in range(8):
+            bn = br if (step_i % 2 == 0) else (br + 12 if step_i in (1, 5) else br + 7)
+            add_gb_note(buf, SR_BGM, t_bar + step_i * e, e * 0.78, bn, 0.22, channel="wave")
 
-    return buf * 0.72
+        # Fast 16th-note chiptune chord arpeggios (louder in B section for energy lift!)
+        arp_amp = 0.095 if bar >= 8 else 0.075
+        add_arp_chord(buf, SR_BGM, t_bar, 8 * e, ch, arp_amp, step_sec=e * 0.5, channel="pulse12")
+
+        # Crisp 8-bit drum groove
+        add_gb_drum(buf, SR_BGM, t_bar + 0 * e, "kick", 0.22, rng)
+        add_gb_drum(buf, SR_BGM, t_bar + 1 * e, "hat", 0.09, rng)
+        add_gb_drum(buf, SR_BGM, t_bar + 2 * e, "snare", 0.16, rng)
+        add_gb_drum(buf, SR_BGM, t_bar + 3 * e, "hat", 0.09, rng)
+        add_gb_drum(buf, SR_BGM, t_bar + 4 * e, "kick", 0.20, rng)
+        add_gb_drum(buf, SR_BGM, t_bar + 5 * e, "kick", 0.13, rng)
+        add_gb_drum(buf, SR_BGM, t_bar + 6 * e, "snare", 0.17, rng)
+        add_gb_drum(buf, SR_BGM, t_bar + 7 * e, "hat", 0.11, rng)
+        if bar in (7, 15):
+            # Classic 8-bit drum fill at section turnaround!
+            add_gb_drum(buf, SR_BGM, t_bar + 6.5 * e, "snare", 0.14, rng)
+            add_gb_drum(buf, SR_BGM, t_bar + 7.0 * e, "snare", 0.16, rng)
+            add_gb_drum(buf, SR_BGM, t_bar + 7.5 * e, "snare", 0.19, rng)
+
+    return buf * 0.58
 
 
 def build_bgm_final_round() -> np.ndarray:
-    """Urgent high-tempo final-round sprint theme (148 BPM, 8 bars = ~13s)."""
-    bpm = 148.0
-    step = 60.0 / bpm / 2.0  # eighth note
-    total_steps = 64
-    buf = np.zeros(int(round(total_steps * step * SR_BGM)), dtype=np.float64)
-    rng = np.random.default_rng(303)
+    """High-octane 8-bit Gym Leader / Champion Final Clash (E minor, 164 BPM, 16 bars = ~23.4s)."""
+    bpm = 164.0
+    e = 60.0 / bpm / 2.0
+    total_e = 128
+    buf = np.zeros(int(round(total_e * e * SR_BGM)), dtype=np.float64)
+    rng = np.random.default_rng(2026)
 
+    # Intense minor battle progression: Em -> C -> D -> B7 | Em -> G -> Am -> B7 (x2 with climb)
     chords = [
-        (38, [62, 65, 69, 74]),  # Dm
-        (38, [62, 65, 69, 74]),  # Dm
-        (46, [58, 62, 65, 70]),  # Bb
-        (48, [60, 64, 67, 72]),  # C
-        (38, [62, 65, 69, 74]),  # Dm
-        (43, [58, 62, 67, 70]),  # Gm
-        (46, [58, 62, 65, 70]),  # Bb
-        (45, [57, 61, 64, 69]),  # A7 tension -> loops cleanly into Dm!
+        [64, 67, 71], [60, 64, 67], [62, 66, 69], [59, 63, 66],
+        [64, 67, 71], [67, 71, 74], [69, 72, 76], [59, 63, 66],
+        [64, 67, 71], [60, 64, 67], [62, 66, 69], [64, 67, 71],
+        [60, 64, 67], [62, 66, 69], [63, 66, 71], [59, 63, 66],
     ]
-    melody = [
-        (0, 74, 1), (1, 77, 1), (2, 81, 2), (4, 79, 1), (5, 77, 1), (6, 76, 2),
-        (8, 74, 2), (10, 77, 1), (11, 79, 2), (13, 81, 3),
-        (16, 82, 2), (18, 81, 1), (19, 79, 2), (21, 77, 1), (22, 74, 2),
-        (24, 76, 2), (26, 79, 2), (28, 84, 2), (30, 81, 2),
-        (32, 86, 2), (34, 84, 1), (35, 81, 2), (37, 79, 1), (38, 77, 2),
-        (40, 79, 2), (42, 82, 2), (44, 81, 2), (46, 79, 2),
-        (48, 77, 1.5), (50, 79, 1.5), (52, 81, 2), (54, 82, 2),
-        (56, 81, 2), (58, 79, 1), (59, 76, 2), (61, 73, 3),
+    basses = [
+        40, 48, 50, 47, 40, 43, 45, 47,
+        40, 48, 50, 40, 48, 50, 51, 47,
     ]
 
-    for bar, (bass, arp) in enumerate(chords):
-        b0 = bar * 8
-        for s in range(8):
-            oct_off = 12 if (s % 2 == 1) else 0
-            add_note(buf, SR_BGM, (b0 + s) * step, 0.8 * step, bass + oct_off, 0.20, voice="tri")
-            add_note(buf, SR_BGM, (b0 + s) * step, 0.65 * step, arp[s % 4], 0.09, voice="bell")
-        add_percussion(buf, SR_BGM, (b0 + 0) * step, "kick", 0.28, rng)
-        add_percussion(buf, SR_BGM, (b0 + 2) * step, "snare", 0.16, rng)
-        add_percussion(buf, SR_BGM, (b0 + 4) * step, "kick", 0.25, rng)
-        add_percussion(buf, SR_BGM, (b0 + 6) * step, "snare", 0.18, rng)
-        for s in (1, 3, 5, 7):
-            add_percussion(buf, SR_BGM, (b0 + s) * step, "hat", 0.09, rng)
-
-    for s_idx, midi, dur in melody:
-        add_note(buf, SR_BGM, s_idx * step, dur * step * 0.85, midi, 0.24, voice="pulse")
-
-    return buf * 0.76
-
-
-# ---------------- 10 Crisp Tactile SFX ----------------
-def build_sfx_all() -> dict[str, np.ndarray]:
-    sr = SR_SFX
-    sfx: dict[str, np.ndarray] = {}
-
-    # 1. sfx_ball_pick: crisp tactile pop
-    b = np.zeros(int(sr * 0.09), dtype=np.float64)
-    t = np.arange(b.size) / sr
-    freq = 640.0 + 380.0 * np.exp(-t * 45.0)
-    b += np.sin(2.0 * math.pi * np.cumsum(freq) / sr) * np.exp(-t * 36.0) * 0.7
-    sfx["sfx_ball_pick"] = b
-
-    # 2. sfx_ball_confirm: upbeat 3-note pluck chime
-    b = np.zeros(int(sr * 0.26), dtype=np.float64)
-    for i, m in enumerate([72, 76, 79]):
-        add_note(b, sr, i * 0.055, 0.14, m, 0.48, voice="bell")
-    sfx["sfx_ball_confirm"] = b
-
-    # 3. sfx_ball_discard: soft descending wooden clack
-    b = np.zeros(int(sr * 0.22), dtype=np.float64)
-    for i, m in enumerate([67, 62]):
-        add_note(b, sr, i * 0.065, 0.12, m, 0.44, voice="tri")
-    sfx["sfx_ball_discard"] = b
-
-    # 4. sfx_buy_card: celebratory capture chime (C5-E5-G5-C6)
-    b = np.zeros(int(sr * 0.44), dtype=np.float64)
-    for i, m in enumerate([72, 76, 79, 84]):
-        add_note(b, sr, i * 0.065, 0.22, m, 0.40, voice="pulse", release=0.08)
-        add_note(b, sr, i * 0.065, 0.24, m + 12, 0.18, voice="bell")
-    sfx["sfx_buy_card"] = b
-
-    # 5. sfx_buy_special: shimmering Rare/Legendary fanfare
-    b = np.zeros(int(sr * 0.65), dtype=np.float64)
-    for i, m in enumerate([72, 76, 79, 83, 84, 88]):
-        add_note(b, sr, i * 0.06, 0.30, m, 0.36, voice="pulse", release=0.10)
-        add_note(b, sr, i * 0.06, 0.35, m + 12, 0.22, voice="bell")
-    sfx["sfx_buy_special"] = b
-
-    # 6. sfx_reserve: crisp lock click + sparkling master ping
-    b = np.zeros(int(sr * 0.32), dtype=np.float64)
-    add_note(b, sr, 0.0, 0.10, 64, 0.42, voice="tri")
-    add_note(b, sr, 0.07, 0.22, 81, 0.42, voice="bell")
-    add_note(b, sr, 0.12, 0.20, 88, 0.26, voice="bell")
-    sfx["sfx_reserve"] = b
-
-    # 7. sfx_evolve: ascending luminous energy arpeggio + radiant chord burst!
-    b = np.zeros(int(sr * 0.72), dtype=np.float64)
-    arp = [67, 71, 74, 76, 79, 83, 86]
-    for i, m in enumerate(arp):
-        add_note(b, sr, i * 0.048, 0.18, m, 0.30, voice="pulse")
-        add_note(b, sr, i * 0.048, 0.22, m + 12, 0.20, voice="bell")
-    for m in [79, 83, 86, 91]:
-        add_note(b, sr, 0.34, 0.36, m, 0.24, voice="bell")
-    sfx["sfx_evolve"] = b
-
-    # 8. sfx_my_turn: warm gentle 2-note bell notification
-    b = np.zeros(int(sr * 0.28), dtype=np.float64)
-    add_note(b, sr, 0.0, 0.15, 76, 0.38, voice="bell")
-    add_note(b, sr, 0.09, 0.18, 83, 0.42, voice="bell")
-    sfx["sfx_my_turn"] = b
-
-    # 9. sfx_final_round: urgent dramatic brassy warning
-    b = np.zeros(int(sr * 0.56), dtype=np.float64)
-    for i, m in enumerate([69, 69, 74]):
-        dur = 0.10 if i < 2 else 0.30
-        st = i * 0.12
-        add_note(b, sr, st, dur, m, 0.42, voice="pulse")
-        add_note(b, sr, st, dur, m - 12, 0.30, voice="tri")
-    sfx["sfx_final_round"] = b
-
-    # 10. sfx_victory: triumphant 16-bit champion fanfare!
-    b = np.zeros(int(sr * 1.35), dtype=np.float64)
-    notes = [
-        (0.00, 0.12, 72),
-        (0.12, 0.12, 76),
-        (0.24, 0.12, 79),
-        (0.36, 0.24, 84),
-        (0.62, 0.12, 79),
-        (0.76, 0.55, 84),
+    lead = [
+        # Bars 1-4: relentless syncopated 8-bit boss riff
+        (0, 1, 76), (1, 0.5, 79), (1.5, 0.5, 78), (2, 1, 76), (3, 1, 74), (4, 1, 76), (5, 1, 79), (6, 2, 83),
+        (8, 1, 84), (9, 1, 83), (10, 1, 79), (11, 1, 76), (12, 1.5, 79), (13.5, 0.5, 76), (14, 2, 72),
+        (16, 1, 74), (17, 0.5, 78), (17.5, 0.5, 76), (18, 1, 74), (19, 1, 78), (20, 1, 81), (21, 1, 79), (22, 2, 78),
+        (24, 1, 75), (25, 1, 78), (26, 1, 83), (27, 1, 81), (28, 3.5, 79),
+        # Bars 5-8: soaring tension
+        (32, 1, 76), (33, 1, 83), (34, 1.5, 88), (35.5, 0.5, 86), (36, 1, 83), (37, 1, 79), (38, 2, 83),
+        (40, 1, 86), (41, 1, 83), (42, 1, 79), (43, 1, 83), (44, 3.5, 86),
+        (48, 1, 88), (49, 1, 86), (50, 1, 84), (51, 1, 81), (52, 1, 84), (53, 1, 83), (54, 2, 81),
+        (56, 1, 83), (57, 1, 81), (58, 1, 78), (59, 1, 75), (60, 3.5, 83),
+        # Bars 9-12: octave-pumping climax
+        (64, 1.5, 88), (65.5, 0.5, 86), (66, 1, 83), (67, 1, 79), (68, 1, 83), (69, 1, 86), (70, 2, 88),
+        (72, 1.5, 84), (73.5, 0.5, 83), (74, 1, 79), (75, 1, 76), (76, 1, 79), (77, 1, 83), (78, 2, 84),
+        (80, 1.5, 86), (81.5, 0.5, 84), (82, 1, 81), (83, 1, 78), (84, 1, 81), (85, 1, 84), (86, 2, 86),
+        (88, 1, 88), (89, 1, 86), (90, 1, 83), (91, 1, 79), (92, 3.5, 83),
+        # Bars 13-16: final sprint turnaround
+        (96, 1, 84), (97, 1, 83), (98, 1, 84), (99, 1, 88), (100, 2, 84), (102, 2, 79),
+        (104, 1, 86), (105, 1, 84), (106, 1, 86), (107, 1, 90), (108, 2, 86), (110, 2, 81),
+        (112, 1, 87), (113, 1, 83), (114, 1, 87), (115, 1, 91), (116, 2, 87), (118, 2, 83),
+        (120, 1, 83), (121, 1, 81), (122, 1, 79), (123, 1, 78), (124, 1, 79), (125, 1, 81), (126, 1.8, 83),
     ]
-    for st, dur, m in notes:
-        add_note(b, sr, st, dur, m, 0.34, voice="pulse", release=0.08)
-        add_note(b, sr, st, dur, m - 12, 0.24, voice="tri", release=0.08)
-    for m in [72, 76, 79, 84, 88]:
-        add_note(b, sr, 0.76, 0.56, m, 0.20, voice="bell")
-    sfx["sfx_victory"] = b
 
-    return sfx
+    for pos, dur, midi in lead:
+        add_gb_note(buf, SR_BGM, pos * e, dur * e * 0.86, midi, 0.23, channel="pulse50", sustain=0.52, vibrato=(dur >= 2.0))
+
+    for bar in range(16):
+        t_bar = bar * 8 * e
+        ch = chords[bar]
+        br = basses[bar]
+        # Galloping 8-bit boss bassline!
+        for step_i in range(8):
+            bn = br if (step_i % 2 == 0) else br + 12
+            add_gb_note(buf, SR_BGM, t_bar + step_i * e, e * 0.72, bn, 0.24, channel="wave")
+        add_arp_chord(buf, SR_BGM, t_bar, 8 * e, ch, 0.095, step_sec=e * 0.5, channel="pulse12")
+        for step_i in range(8):
+            if step_i in (0, 3, 4):
+                add_gb_drum(buf, SR_BGM, t_bar + step_i * e, "kick", 0.24, rng)
+            elif step_i in (2, 6):
+                add_gb_drum(buf, SR_BGM, t_bar + step_i * e, "snare", 0.20, rng)
+            else:
+                add_gb_drum(buf, SR_BGM, t_bar + step_i * e, "hat", 0.12, rng)
+        if bar in (7, 15):
+            add_gb_drum(buf, SR_BGM, t_bar + 6.5 * e, "snare", 0.18, rng)
+            add_gb_drum(buf, SR_BGM, t_bar + 7.5 * e, "snare", 0.22, rng)
+
+    return buf * 0.60
+
+
+# ---------------- 10 Crisp 8-Bit Game Boy Chiptune SFX ----------------
+def build_sfx_assets() -> dict[str, np.ndarray]:
+    rng = np.random.default_rng(777)
+    assets: dict[str, np.ndarray] = {}
+
+    # 1. sfx_ball_pick: crisp 8-bit GB menu-select blip
+    b = np.zeros(int(SR_SFX * 0.085))
+    add_gb_note(b, SR_SFX, 0.000, 0.032, 79, 0.40, channel="pulse25", sustain=0.4)
+    add_gb_note(b, SR_SFX, 0.028, 0.048, 86, 0.36, channel="pulse25", sustain=0.35)
+    assets["sfx_ball_pick.wav"] = b
+
+    # 2. sfx_ball_confirm: upbeat 3-note 8-bit item-pickup climb
+    b = np.zeros(int(SR_SFX * 0.28))
+    for i, m in enumerate((72, 76, 79, 84)):
+        add_gb_note(b, SR_SFX, i * 0.055, 0.095, m, 0.34, channel="pulse25", sustain=0.4)
+    assets["sfx_ball_confirm.wav"] = b
+
+    # 3. sfx_ball_discard: quick descending 8-bit drop
+    b = np.zeros(int(SR_SFX * 0.22))
+    add_gb_note(b, SR_SFX, 0.00, 0.08, 72, 0.34, channel="pulse50", slide_from=76)
+    add_gb_note(b, SR_SFX, 0.08, 0.11, 64, 0.30, channel="wave", slide_from=69)
+    assets["sfx_ball_discard.wav"] = b
+
+    # 4. sfx_buy_card: classic 8-bit capture-click chime!
+    b = np.zeros(int(SR_SFX * 0.44))
+    add_gb_note(b, SR_SFX, 0.00, 0.07, 72, 0.34, channel="pulse25")
+    add_gb_note(b, SR_SFX, 0.07, 0.07, 76, 0.36, channel="pulse25")
+    add_gb_note(b, SR_SFX, 0.14, 0.07, 79, 0.38, channel="pulse25")
+    add_gb_note(b, SR_SFX, 0.21, 0.20, 84, 0.42, channel="pulse50", vibrato=True)
+    add_gb_note(b, SR_SFX, 0.21, 0.20, 76, 0.22, channel="pulse12")
+    assets["sfx_buy_card.wav"] = b
+
+    # 5. sfx_buy_special: legendary 8-bit fanfare sparkle!
+    b = np.zeros(int(SR_SFX * 0.68))
+    for i, m in enumerate((74, 78, 81, 86, 90, 93)):
+        add_gb_note(b, SR_SFX, i * 0.060, 0.18, m, 0.32, channel="pulse25", vibrato=(i >= 4))
+    add_gb_note(b, SR_SFX, 0.34, 0.32, 98, 0.36, channel="pulse50", vibrato=True)
+    add_gb_note(b, SR_SFX, 0.34, 0.32, 86, 0.22, channel="wave")
+    assets["sfx_buy_special.wav"] = b
+
+    # 6. sfx_reserve: crisp 8-bit Pokéball lock-in + metallic ping
+    b = np.zeros(int(SR_SFX * 0.32))
+    add_gb_note(b, SR_SFX, 0.00, 0.08, 69, 0.32, channel="pulse50", slide_from=64)
+    add_gb_note(b, SR_SFX, 0.09, 0.08, 76, 0.34, channel="pulse25")
+    add_gb_note(b, SR_SFX, 0.17, 0.13, 81, 0.32, channel="pulse12")
+    assets["sfx_reserve.wav"] = b
+
+    # 7. sfx_evolve: unmistakable 8-bit alternating shimmer -> evolution triumph chord!
+    b = np.zeros(int(SR_SFX * 0.78))
+    for i, m in enumerate((72, 74, 72, 76, 74, 79, 76, 81, 79, 84)):
+        add_gb_note(b, SR_SFX, i * 0.044, 0.055, m, 0.30, channel="pulse25", sustain=0.45)
+    for m in (72, 76, 79, 84, 88):
+        add_gb_note(b, SR_SFX, 0.45, 0.31, m, 0.20, channel="pulse50", vibrato=True)
+    assets["sfx_evolve.wav"] = b
+
+    # 8. sfx_my_turn: clean 2-note 8-bit "Your Turn!" ping
+    b = np.zeros(int(SR_SFX * 0.26))
+    add_gb_note(b, SR_SFX, 0.00, 0.09, 76, 0.30, channel="pulse25")
+    add_gb_note(b, SR_SFX, 0.09, 0.15, 83, 0.34, channel="pulse50")
+    assets["sfx_my_turn.wav"] = b
+
+    # 9. sfx_final_round: urgent 8-bit low-HP / final-lap brass alert!
+    b = np.zeros(int(SR_SFX * 0.58))
+    for i, (m, d) in enumerate(((76, 0.09), (79, 0.09), (83, 0.11), (88, 0.24))):
+        add_gb_note(b, SR_SFX, i * 0.105, d, m, 0.36, channel="pulse50", vibrato=(i == 3))
+        add_gb_note(b, SR_SFX, i * 0.105, d, m - 12, 0.20, channel="wave")
+    add_gb_drum(b, SR_SFX, 0.0, "snare", 0.22, rng)
+    add_gb_drum(b, SR_SFX, 0.31, "kick", 0.26, rng)
+    assets["sfx_final_round.wav"] = b
+
+    # 10. sfx_victory: classic 8-bit Champion Victory Fanfare!
+    b = np.zeros(int(SR_SFX * 1.45))
+    mel = [
+        (0.00, 0.10, 72), (0.11, 0.10, 76), (0.22, 0.10, 79),
+        (0.33, 0.22, 84), (0.57, 0.10, 79), (0.68, 0.10, 81),
+        (0.79, 0.10, 83), (0.90, 0.50, 84),
+    ]
+    for st, d, m in mel:
+        add_gb_note(b, SR_SFX, st, d, m, 0.34, channel="pulse25", vibrato=(d >= 0.3))
+        add_gb_note(b, SR_SFX, st, d, m - 12, 0.18, channel="wave")
+    for m in (72, 76, 79, 88):
+        add_gb_note(b, SR_SFX, 0.90, 0.50, m, 0.16, channel="pulse12", vibrato=True)
+    for st, k in ((0.00, "snare"), (0.33, "kick"), (0.57, "snare"), (0.79, "snare"), (0.90, "kick")):
+        add_gb_drum(b, SR_SFX, st, k, 0.24, rng)
+    assets["sfx_victory.wav"] = b
+
+    return assets
 
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    encode_ogg(build_bgm_lobby(), OUT_DIR / "bgm_lobby.ogg")
-    encode_ogg(build_bgm_table(), OUT_DIR / "bgm_table.ogg")
-    encode_ogg(build_bgm_final_round(), OUT_DIR / "bgm_final_round.ogg")
+    bgms = {
+        "bgm_lobby.ogg": build_bgm_lobby(),
+        "bgm_table.ogg": build_bgm_table(),
+        "bgm_final_round.ogg": build_bgm_final_round(),
+    }
+    total_bytes = 0
+    for name, samples in bgms.items():
+        p = OUT_DIR / name
+        encode_ogg(samples, p, sr=SR_BGM, quality=3)
+        sz = p.stat().st_size
+        total_bytes += sz
+        print(f"Generated {p.name:20s} ({len(samples)/SR_BGM:5.2f}s, {sz/1024:6.1f} KB)")
 
-    for name, wav_data in build_sfx_all().items():
-        write_wav_mono16(OUT_DIR / f"{name}.wav", wav_data, SR_SFX)
+    for name, samples in build_sfx_assets().items():
+        p = OUT_DIR / name
+        write_wav_mono16(p, samples, sr=SR_SFX)
+        sz = p.stat().st_size
+        total_bytes += sz
+        print(f"Generated {p.name:20s} ({len(samples)/SR_SFX:5.2f}s, {sz/1024:6.1f} KB)")
 
-    files = sorted(OUT_DIR.glob("*"))
-    total_kb = sum(f.stat().st_size for f in files) / 1024.0
-    print(f"Generated {len(files)} original audio files in {OUT_DIR} ({total_kb:.1f} KB total):")
-    for f in files:
-        print(f"  {f.name:24s} {f.stat().st_size / 1024.0:6.1f} KB")
+    print(f"\nTotal generated 8-bit audio assets: {total_bytes/1024:.1f} KB ({len(bgms)+10} files)")
 
 
 if __name__ == "__main__":

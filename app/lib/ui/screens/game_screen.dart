@@ -1,17 +1,21 @@
 // Unified portrait mobile tabletop screen shared by Solo and Multiplayer sessions.
 import 'dart:async';
+import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../audio/game_audio.dart';
 import '../../engine/engine.dart';
+import '../../state/ai_pace_prefs.dart';
 import '../../state/game_session.dart';
 import '../animations/table_fx_events.dart';
 import '../animations/table_fx_overlay.dart';
 import '../theme.dart';
 import '../widgets/card_action_sheet.dart';
+import '../widgets/card_helpers.dart';
 import '../widgets/card_tile.dart';
+import '../widgets/evolution_tracker_strip.dart';
 import '../widgets/opponent_bar.dart';
 import '../widgets/player_drawers.dart';
 import '../widgets/token_dock.dart';
@@ -312,7 +316,7 @@ class _GameScreenState extends State<GameScreen> {
                   ),
                   title: const Text('背景音乐（BGM）'),
                   subtitle: Text(
-                    c.hasMediaControls ? '语音频道开启时自动降音闪避' : '16-bit 风格原创配乐',
+                    c.hasMediaControls ? '语音频道开启时自动降音闪避' : '8-bit 掌机风格原创配乐',
                   ),
                   value: enabled,
                   onChanged: (v) =>
@@ -329,7 +333,7 @@ class _GameScreenState extends State<GameScreen> {
                     color: enabled ? AppPalette.gold : AppPalette.textSecondary,
                   ),
                   title: const Text('对局音效（SFX）'),
-                  subtitle: const Text('取球、捕捉、进化与回合提示音'),
+                  subtitle: const Text('取球、捕捉、进化与回合 8-bit 提示音'),
                   value: enabled,
                   onChanged: (v) =>
                       unawaited(GameAudioManager.instance.setSfxEnabled(v)),
@@ -345,7 +349,7 @@ class _GameScreenState extends State<GameScreen> {
                     color: enabled ? AppPalette.gold : AppPalette.textSecondary,
                   ),
                   title: const Text('桌面动画特效'),
-                  subtitle: const Text('飞牌、飞球、进化光环与翻牌入场'),
+                  subtitle: const Text('飞牌、飞球、对手动作气泡与进化光环'),
                   value: enabled,
                   onChanged: (v) {
                     TableFxPrefs.setEnabled(v);
@@ -354,6 +358,52 @@ class _GameScreenState extends State<GameScreen> {
                       _fxController.clearAll();
                     }
                   },
+                ),
+              ),
+              if (c.canControlAiPace)
+                ValueListenableBuilder<AiPaceSpeed>(
+                  valueListenable: AiPacePrefs.speed,
+                  builder: (_, pace, _) => Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(
+                            Icons.speed_rounded,
+                            size: 20,
+                            color: AppPalette.gold,
+                          ),
+                          SizedBox(width: 14),
+                          Text(
+                            '电脑出牌节奏（即时生效）',
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      SegmentedButton<AiPaceSpeed>(
+                        key: const Key('in_game_pace_selector'),
+                        segments: [
+                          for (final s in AiPaceSpeed.values)
+                            ButtonSegment<AiPaceSpeed>(
+                              value: s,
+                              label: Text(s.labelZh),
+                            ),
+                        ],
+                        selected: {pace},
+                        onSelectionChanged: (sel) {
+                          if (sel.isNotEmpty) {
+                            unawaited(AiPacePrefs.setSpeed(sel.first));
+                          }
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               ),
               ListTile(
@@ -436,6 +486,9 @@ class _GameScreenState extends State<GameScreen> {
         final viewer =
             c.viewerIndex != null ? game.players[c.viewerIndex!] : null;
         final evoTargets = _evolutionTargetIds(game, viewer);
+        final evoProgress = viewer != null
+            ? buildEvolutionProgress(game, viewer)
+            : const <EvolutionProgressItem>[];
         final canReserve = c.isMyTurn &&
             !game.awaitingDiscard &&
             !game.awaitingEvolve &&
@@ -444,14 +497,7 @@ class _GameScreenState extends State<GameScreen> {
 
         return Scaffold(
           backgroundColor: AppPalette.bgDeep,
-          body: Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [AppPalette.bgDeep, AppPalette.bgMid],
-              ),
-            ),
+          body: RetroFeltBackground(
             child: SafeArea(
               child: Stack(
                 children: [
@@ -459,7 +505,7 @@ class _GameScreenState extends State<GameScreen> {
                     children: [
                       // 1. Top opponents & voice/camera controls.
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+                        padding: const EdgeInsets.fromLTRB(8, 5, 8, 3),
                         child: OpponentTopBar(
                           controller: c,
                           anchors: _anchors,
@@ -475,147 +521,249 @@ class _GameScreenState extends State<GameScreen> {
                         ),
                       ),
 
-                      // 2. Turn banner + Rare & Legendary special cards row.
+                      // 2. Compact turn status ticker.
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 2, 8, 5),
-                        child: Column(
-                          children: [
-                            _TurnTickerStrip(
-                              controller: c,
-                              animateTransition: _allowRefillAnim &&
-                                  TableFxPrefs.animationsEnabled.value,
-                            ),
-                            const SizedBox(height: 5),
-                            SizedBox(
-                              height: 60,
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: KeyedSubtree(
-                                      key: _anchors.keyFor('slot_legendary_0'),
-                                      child: CardRefillReveal(
-                                        cardKeyId: game
-                                                .decks[PileKey.legendary]!
-                                                .faceUp
-                                                .first
-                                                ?.id ??
-                                            '',
-                                        enabled: _allowRefillAnim &&
-                                            TableFxPrefs
-                                                .animationsEnabled.value,
-                                        child: SpecialCardTile(
-                                          card: game.decks[PileKey.legendary]!
-                                              .faceUp.first,
-                                          deckRemaining: c.deckRemaining(
-                                              PileKey.legendary),
-                                          isLegendary: true,
-                                          affordable: viewer != null &&
-                                              game.decks[PileKey.legendary]!
-                                                      .faceUp.first !=
-                                                  null &&
-                                              canAfford(
-                                                viewer,
-                                                game.decks[PileKey.legendary]!
-                                                    .faceUp.first!,
-                                              ),
-                                          onTap: () {
-                                            final card = game
-                                                .decks[PileKey.legendary]!
-                                                .faceUp
-                                                .first;
-                                            if (card != null) {
-                                              _openCardSheet(
-                                                card,
-                                                fromReserved: false,
-                                              );
-                                            }
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: KeyedSubtree(
-                                      key: _anchors.keyFor('slot_rare_0'),
-                                      child: CardRefillReveal(
-                                        cardKeyId: game.decks[PileKey.rare]!
-                                                .faceUp.first?.id ??
-                                            '',
-                                        enabled: _allowRefillAnim &&
-                                            TableFxPrefs
-                                                .animationsEnabled.value,
-                                        child: SpecialCardTile(
-                                          card: game
-                                              .decks[PileKey.rare]!.faceUp.first,
-                                          deckRemaining:
-                                              c.deckRemaining(PileKey.rare),
-                                          isLegendary: false,
-                                          affordable: viewer != null &&
-                                              game.decks[PileKey.rare]!.faceUp
-                                                      .first !=
-                                                  null &&
-                                              canAfford(
-                                                viewer,
-                                                game.decks[PileKey.rare]!.faceUp
-                                                    .first!,
-                                              ),
-                                          onTap: () {
-                                            final card = game
-                                                .decks[PileKey.rare]!
-                                                .faceUp
-                                                .first;
-                                            if (card != null) {
-                                              _openCardSheet(
-                                                card,
-                                                fromReserved: false,
-                                              );
-                                            }
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                        padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
+                        child: _TurnTickerStrip(
+                          controller: c,
+                          animateTransition: _allowRefillAnim &&
+                              TableFxPrefs.animationsEnabled.value,
                         ),
                       ),
 
-                      // 3. Core 3x4 normal Pokémon cards grid (Tier 3 -> Tier 2 -> Tier 1).
+                      // 3. Space-reclaimed tabletop center:
+                      //    Compact physical-ratio Rare/Legendary + 3x4 Normal Cards
+                      //    plus live Personal Evolution Tracker Strip directly above the dock!
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Column(
-                            children: [
-                              for (final stage in const [3, 2, 1]) ...[
-                                Expanded(
-                                  child: _NormalTierRow(
-                                    stage: stage,
-                                    deck: game.decks[PileKey.fromStage(stage)]!,
-                                    deckRemaining:
-                                        c.deckRemaining(PileKey.fromStage(stage)),
-                                    viewer: viewer,
-                                    evoTargets: evoTargets,
-                                    canReserveDeck: canReserve,
-                                    anchors: _anchors,
-                                    refillAnimEnabled: _allowRefillAnim &&
-                                        TableFxPrefs.animationsEnabled.value,
-                                    onTapDeck: () => _confirmBlindReserve(stage),
-                                    onTapCard: (card) => _openCardSheet(
-                                      card,
-                                      fromReserved: false,
+                          child: LayoutBuilder(
+                            builder: (context, box) {
+                              final availH = box.maxHeight;
+                              final availW = box.maxWidth;
+                              final hasEvoItems = evoProgress.isNotEmpty;
+                              final specialH =
+                                  (availH * 0.128).clamp(54.0, 68.0);
+                              final trackerH = hasEvoItems
+                                  ? (availH * 0.135).clamp(56.0, 72.0)
+                                  : (availH >= 380 ? 24.0 : 0.0);
+                              final gapTotal =
+                                  trackerH > 0 ? 22.0 : 16.0;
+                              final cardW =
+                                  ((availW - 28.0 - 5.0 - 12.0) / 4.0)
+                                      .clamp(56.0, 112.0);
+                              final idealRowH =
+                                  (cardW * 1.48).clamp(88.0, 144.0);
+                              final maxRowH = math.max(
+                                72.0,
+                                (availH - specialH - trackerH - gapTotal) / 3.0,
+                              );
+                              final rowH = math.min(maxRowH, idealRowH);
+
+                              return Column(
+                                children: [
+                                  // Balanced physical-ratio card tableau.
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceEvenly,
+                                      children: [
+                                        SizedBox(
+                                          height: specialH,
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: KeyedSubtree(
+                                                  key: _anchors.keyFor(
+                                                      'slot_legendary_0'),
+                                                  child: CardRefillReveal(
+                                                    cardKeyId: game
+                                                            .decks[PileKey
+                                                                .legendary]!
+                                                            .faceUp
+                                                            .first
+                                                            ?.id ??
+                                                        '',
+                                                    enabled: _allowRefillAnim &&
+                                                        TableFxPrefs
+                                                            .animationsEnabled
+                                                            .value,
+                                                    child: SpecialCardTile(
+                                                      card: game
+                                                          .decks[
+                                                              PileKey.legendary]!
+                                                          .faceUp
+                                                          .first,
+                                                      deckRemaining:
+                                                          c.deckRemaining(
+                                                              PileKey.legendary),
+                                                      isLegendary: true,
+                                                      affordable: viewer !=
+                                                              null &&
+                                                          game
+                                                                  .decks[PileKey
+                                                                      .legendary]!
+                                                                  .faceUp
+                                                                  .first !=
+                                                              null &&
+                                                          canAfford(
+                                                            viewer,
+                                                            game
+                                                                .decks[PileKey
+                                                                    .legendary]!
+                                                                .faceUp
+                                                                .first!,
+                                                          ),
+                                                      viewerBonuses:
+                                                          viewer?.bonuses,
+                                                      onTap: () {
+                                                        final card = game
+                                                            .decks[PileKey
+                                                                .legendary]!
+                                                            .faceUp
+                                                            .first;
+                                                        if (card != null) {
+                                                          _openCardSheet(
+                                                            card,
+                                                            fromReserved: false,
+                                                          );
+                                                        }
+                                                      },
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Expanded(
+                                                child: KeyedSubtree(
+                                                  key: _anchors
+                                                      .keyFor('slot_rare_0'),
+                                                  child: CardRefillReveal(
+                                                    cardKeyId: game
+                                                            .decks[PileKey.rare]!
+                                                            .faceUp
+                                                            .first
+                                                            ?.id ??
+                                                        '',
+                                                    enabled: _allowRefillAnim &&
+                                                        TableFxPrefs
+                                                            .animationsEnabled
+                                                            .value,
+                                                    child: SpecialCardTile(
+                                                      card: game
+                                                          .decks[PileKey.rare]!
+                                                          .faceUp
+                                                          .first,
+                                                      deckRemaining:
+                                                          c.deckRemaining(
+                                                              PileKey.rare),
+                                                      isLegendary: false,
+                                                      affordable: viewer !=
+                                                              null &&
+                                                          game
+                                                                  .decks[PileKey
+                                                                      .rare]!
+                                                                  .faceUp
+                                                                  .first !=
+                                                              null &&
+                                                          canAfford(
+                                                            viewer,
+                                                            game
+                                                                .decks[PileKey
+                                                                    .rare]!
+                                                                .faceUp
+                                                                .first!,
+                                                          ),
+                                                      viewerBonuses:
+                                                          viewer?.bonuses,
+                                                      onTap: () {
+                                                        final card = game
+                                                            .decks[
+                                                                PileKey.rare]!
+                                                            .faceUp
+                                                            .first;
+                                                        if (card != null) {
+                                                          _openCardSheet(
+                                                            card,
+                                                            fromReserved: false,
+                                                          );
+                                                        }
+                                                      },
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 5),
+                                        for (final stage in const [3, 2, 1]) ...[
+                                          SizedBox(
+                                            height: rowH,
+                                            child: _NormalTierRow(
+                                              stage: stage,
+                                              deck: game.decks[
+                                                  PileKey.fromStage(stage)]!,
+                                              deckRemaining: c.deckRemaining(
+                                                  PileKey.fromStage(stage)),
+                                              viewer: viewer,
+                                              evoTargets: evoTargets,
+                                              canReserveDeck: canReserve,
+                                              anchors: _anchors,
+                                              refillAnimEnabled:
+                                                  _allowRefillAnim &&
+                                                      TableFxPrefs
+                                                          .animationsEnabled
+                                                          .value,
+                                              onTapDeck: () =>
+                                                  _confirmBlindReserve(stage),
+                                              onTapCard: (card) =>
+                                                  _openCardSheet(
+                                                card,
+                                                fromReserved: false,
+                                              ),
+                                            ),
+                                          ),
+                                          if (stage != 1)
+                                            const SizedBox(height: 4.5),
+                                        ],
+                                      ],
                                     ),
                                   ),
-                                ),
-                                if (stage != 1) const SizedBox(height: 5),
-                              ],
-                            ],
+                                  // Reclaimed vertical slot: Personal Evolution Tracker Strip
+                                  // (shows ONLY owned evolvable Pokémon + missing discounts).
+                                  if (trackerH > 0 && viewer != null) ...[
+                                    const SizedBox(height: 5),
+                                    SizedBox(
+                                      height: trackerH,
+                                      child: EvolutionTrackerStrip(
+                                        items: evoProgress,
+                                        onTapItem: (item) {
+                                          final target = item.availableTarget;
+                                          if (target != null) {
+                                            _openCardSheet(
+                                              target,
+                                              fromReserved:
+                                                  !item.availableOnBoard,
+                                            );
+                                          } else {
+                                            showPlayerInspectorSheet(
+                                              context: context,
+                                              player: viewer,
+                                              isSelf: true,
+                                            );
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              );
+                            },
                           ),
                         ),
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 5),
 
                       // 4. Bottom thumb dock (tokens / discard / evolve + my status).
                       BottomTrainerDock(
@@ -630,6 +778,7 @@ class _GameScreenState extends State<GameScreen> {
                             canActNow: c.isMyTurn &&
                                 !game.awaitingDiscard &&
                                 !game.awaitingEvolve,
+                            evolutionTargetIds: evoTargets,
                             onTapCard: (card) =>
                                 _openCardSheet(card, fromReserved: true),
                           );
@@ -743,31 +892,25 @@ class _TurnTickerStrip extends StatelessWidget {
       curve: Curves.easeOutCubic,
       height: 24,
       padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
+      decoration: retroPanelDecoration(
         color: isFinalRound
-            ? Colors.deepOrange.withValues(alpha: 0.25)
+            ? const Color(0xFF4A1B12)
             : controller.isMyTurn
-                ? AppPalette.gold.withValues(alpha: 0.20)
-                : AppPalette.surface.withValues(alpha: 0.75),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isFinalRound
-              ? Colors.deepOrangeAccent
-              : controller.isMyTurn
-                  ? AppPalette.gold.withValues(alpha: 0.75)
-                  : AppPalette.borderSubtle,
-        ),
-        boxShadow: controller.isMyTurn || isFinalRound
-            ? [
-                BoxShadow(
-                  color: (isFinalRound
-                          ? Colors.deepOrangeAccent
-                          : AppPalette.gold)
-                      .withValues(alpha: 0.28),
-                  blurRadius: 8,
-                ),
-              ]
-            : null,
+                ? const Color(0xFF283A1C)
+                : AppPalette.surface.withValues(alpha: 0.85),
+        borderColor: isFinalRound
+            ? Colors.deepOrangeAccent
+            : controller.isMyTurn
+                ? AppPalette.gold
+                : AppPalette.borderSubtle,
+        borderWidth: (controller.isMyTurn || isFinalRound) ? 1.5 : 1.1,
+        radius: 6,
+        glowColor: isFinalRound
+            ? Colors.deepOrangeAccent
+            : controller.isMyTurn
+                ? AppPalette.gold
+                : null,
+        hardShadowOffset: 1.5,
       ),
       child: Row(
         children: [
@@ -893,8 +1036,13 @@ class _NormalTierRow extends StatelessWidget {
                         card: deck.faceUp[i]!,
                         affordable: viewer != null &&
                             canAfford(viewer!, deck.faceUp[i]!),
+                        buyStatus: evaluateCardBuyStatus(
+                          viewer,
+                          deck.faceUp[i]!,
+                        ),
                         isEvolutionTarget:
                             evoTargets.contains(deck.faceUp[i]!.id),
+                        viewerBonuses: viewer?.bonuses,
                         onTap: () => onTapCard(deck.faceUp[i]!),
                       ),
                     ),

@@ -1,9 +1,9 @@
-// Thumb-friendly bottom dock: Pokéball supply picker, contextual discard/evolution
-// bars, and persistent personal trainer status strip.
+// Thumb-friendly GBA/Retro bottom dock: authentic 6-Pokéball supply picker,
+// contextual discard / free-evolution bars, and persistent trainer HUD strip.
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../audio/game_audio.dart';
 import '../../data/cards.dart';
@@ -12,6 +12,7 @@ import '../../state/game_session.dart';
 import '../animations/table_fx_overlay.dart';
 import '../theme.dart';
 import 'pokeball_widget.dart';
+import 'pokemon_sprite.dart';
 
 class BottomTrainerDock extends StatelessWidget {
   final GameSessionController controller;
@@ -93,16 +94,19 @@ class BottomTrainerDock extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
       decoration: BoxDecoration(
-        color: AppPalette.surface.withValues(alpha: 0.96),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-        border: const Border(
-          top: BorderSide(color: AppPalette.borderSubtle, width: 1),
+        color: const Color(0xF5122620),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+        border: Border(
+          top: BorderSide(
+            color: myTurn ? AppPalette.gold : AppPalette.borderSubtle,
+            width: myTurn ? 1.8 : 1.3,
+          ),
         ),
-        boxShadow: [
+        boxShadow: const [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.45),
-            blurRadius: 12,
-            offset: const Offset(0, -3),
+            color: Color(0xAA050C09),
+            offset: Offset(0, -2.5),
+            blurRadius: 0,
           ),
         ],
       ),
@@ -160,10 +164,12 @@ class _SupplyBallTray extends StatelessWidget {
           Container(
             margin: const EdgeInsets.only(bottom: 5),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppPalette.bgMid,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppPalette.gold.withValues(alpha: 0.7)),
+            decoration: retroPanelDecoration(
+              color: AppPalette.surface,
+              borderColor: AppPalette.gold,
+              borderWidth: 1.5,
+              radius: 7,
+              hardShadowOffset: 1.5,
             ),
             child: Row(
               children: [
@@ -177,7 +183,7 @@ class _SupplyBallTray extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w800,
                       color: AppPalette.gold,
                     ),
                   ),
@@ -202,7 +208,7 @@ class _SupplyBallTray extends StatelessWidget {
                   onPressed: onConfirm,
                   style: FilledButton.styleFrom(
                     backgroundColor: AppPalette.gold,
-                    foregroundColor: const Color(0xFF0F172A),
+                    foregroundColor: AppPalette.inkDark,
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                     minimumSize: const Size(0, 28),
@@ -226,7 +232,7 @@ class _SupplyBallTray extends StatelessWidget {
                 child: PokeBallOrb(
                   key: Key('supply_${c.key}'),
                   token: PayableToken.fromBallColor(c),
-                  size: 42,
+                  size: 40,
                   count: pool.ofColor(c),
                   selected: draft.contains(c),
                   selectedBadge: draft.contains(c) ? (takeTwo ? 2 : 1) : null,
@@ -244,7 +250,7 @@ class _SupplyBallTray extends StatelessWidget {
                 child: PokeBallOrb(
                   key: const Key('supply_master'),
                   token: PayableToken.master,
-                  size: 42,
+                  size: 40,
                   count: pool.master,
                   enabled: true,
                 ),
@@ -277,10 +283,12 @@ class _DiscardStrip extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.amber.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.amberAccent),
+      decoration: retroPanelDecoration(
+        color: const Color(0xFF33260F),
+        borderColor: AppPalette.gold,
+        borderWidth: 1.6,
+        radius: 7,
+        hardShadowOffset: 1.5,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -288,7 +296,7 @@ class _DiscardStrip extends StatelessWidget {
           Row(
             children: [
               const Icon(Icons.warning_amber_rounded,
-                  size: 16, color: Colors.amberAccent),
+                  size: 16, color: AppPalette.gold),
               const SizedBox(width: 5),
               Expanded(
                 child: Text(
@@ -298,7 +306,7 @@ class _DiscardStrip extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w800,
-                    color: Colors.amberAccent,
+                    color: AppPalette.gold,
                   ),
                 ),
               ),
@@ -306,8 +314,8 @@ class _DiscardStrip extends StatelessWidget {
                 key: const Key('confirm_discard_btn'),
                 onPressed: remaining == 0 ? onConfirm : null,
                 style: FilledButton.styleFrom(
-                  backgroundColor: Colors.amberAccent,
-                  foregroundColor: const Color(0xFF0F172A),
+                  backgroundColor: AppPalette.gold,
+                  foregroundColor: AppPalette.inkDark,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   minimumSize: const Size(0, 28),
@@ -336,17 +344,12 @@ class _DiscardStrip extends StatelessWidget {
                       }
                     },
                     onLongPress: draft[t] > 0 ? () => onAdjust(t, -1) : null,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        PokeBallOrb(
-                          token: t,
-                          size: 36,
-                          count: player.tokens[t] - draft[t],
-                          selected: draft[t] > 0,
-                          selectedBadge: draft[t] > 0 ? draft[t] : null,
-                        ),
-                      ],
+                    child: PokeBallOrb(
+                      token: t,
+                      size: 36,
+                      count: player.tokens[t] - draft[t],
+                      selected: draft[t] > 0,
+                      selectedBadge: draft[t] > 0 ? draft[t] : null,
                     ),
                   ),
             ],
@@ -372,15 +375,13 @@ class _EvolutionStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            AppPalette.cyanEvo.withValues(alpha: 0.22),
-            AppPalette.emerald.withValues(alpha: 0.16),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppPalette.cyanEvo, width: 1.5),
+      decoration: retroPanelDecoration(
+        color: const Color(0xFF0E3440),
+        borderColor: AppPalette.cyanEvo,
+        borderWidth: 1.8,
+        radius: 7,
+        glowColor: AppPalette.cyanEvo,
+        hardShadowOffset: 1.5,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -419,9 +420,9 @@ class _EvolutionStrip extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 5),
           SizedBox(
-            height: 32,
+            height: 34,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: evolutions.length,
@@ -432,21 +433,42 @@ class _EvolutionStrip extends StatelessWidget {
                 final to = cardById[evo.toCardId];
                 final netGain = (to?.points ?? 0) - (from?.points ?? 0);
                 final gainLabel = netGain >= 0 ? '净+$netGain分' : '净$netGain分';
-                return FilledButton.icon(
+                return FilledButton(
                   key: Key('evolve_btn_$i'),
                   onPressed: () => onEvolve(evo),
                   style: FilledButton.styleFrom(
                     backgroundColor: AppPalette.emerald,
-                    foregroundColor: const Color(0xFF06281E),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    foregroundColor: AppPalette.inkDark,
+                    padding: const EdgeInsets.symmetric(horizontal: 9),
                   ),
-                  icon: const Icon(Icons.upgrade, size: 15),
-                  label: Text(
-                    '${from?.nameZh ?? ""} → ${to?.nameZh ?? ""} ($gainLabel)',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w900,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (from != null)
+                        PokemonSprite(
+                          dexId: from.dexId,
+                          nameZh: from.nameZh,
+                          accentColor: from.bonus,
+                          size: 20,
+                        ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${from?.nameZh ?? ""} → ${to?.nameZh ?? ""} ($gainLabel)',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      if (to != null) ...[
+                        const SizedBox(width: 4),
+                        PokemonSprite(
+                          dexId: to.dexId,
+                          nameZh: to.nameZh,
+                          accentColor: to.bonus,
+                          size: 22,
+                        ),
+                      ],
+                    ],
                   ),
                 );
               },
@@ -476,16 +498,15 @@ class _MyTrainerStatusRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppPalette.bgMid,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isMyTurn
-              ? AppPalette.gold.withValues(alpha: 0.75)
-              : AppPalette.borderSubtle,
-          width: isMyTurn ? 1.5 : 1,
-        ),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+      decoration: retroPanelDecoration(
+        color: AppPalette.surface,
+        borderColor: isMyTurn
+            ? AppPalette.gold
+            : AppPalette.borderSubtle,
+        borderWidth: isMyTurn ? 1.6 : 1.1,
+        radius: 7,
+        hardShadowOffset: 1.5,
       ),
       child: Row(
         children: [
@@ -497,11 +518,14 @@ class _MyTrainerStatusRow extends StatelessWidget {
           ],
           // Score pill.
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
             decoration: BoxDecoration(
-              color: AppPalette.gold.withValues(alpha: 0.18),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppPalette.gold.withValues(alpha: 0.7)),
+              color: AppPalette.gold.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: AppPalette.gold.withValues(alpha: 0.8),
+                width: 1.2,
+              ),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -526,8 +550,8 @@ class _MyTrainerStatusRow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 6),
-          // 5 colors (token circle + bonus square) + master token.
+          const SizedBox(width: 5),
+          // 5 colors (token orb + permanent discount) + master token.
           Expanded(
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -546,7 +570,7 @@ class _MyTrainerStatusRow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 5),
           // Reserved & Team quick drawer pills.
           Column(
             mainAxisSize: MainAxisSize.min,
@@ -589,17 +613,17 @@ class _MyResourceCol extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Round ball = held tokens.
+        // Round ball token counter.
         Container(
-          width: 21,
-          height: 21,
+          width: 22,
+          height: 22,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: tokens > 0 ? vis.primary : vis.primary.withValues(alpha: 0.16),
             border: Border.all(
-              color: tokens > 0 ? Colors.white60 : Colors.white12,
-              width: 1,
+              color: tokens > 0 ? AppPalette.cardFace : Colors.white12,
+              width: tokens > 0 ? 1.1 : 0.8,
             ),
           ),
           child: Text(
@@ -613,9 +637,9 @@ class _MyResourceCol extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 2),
-        // Square tag = permanent card bonus (or M label for master).
+        // Square tag = permanent card discount (or 百搭 for master).
         Container(
-          width: 21,
+          width: 22,
           height: 14,
           alignment: Alignment.center,
           decoration: BoxDecoration(
@@ -625,19 +649,19 @@ class _MyResourceCol extends StatelessWidget {
             borderRadius: BorderRadius.circular(3.5),
             border: Border.all(
               color: (bonus != null && bonus! > 0)
-                  ? vis.light.withValues(alpha: 0.7)
+                  ? vis.light.withValues(alpha: 0.8)
                   : Colors.white12,
-              width: 0.7,
+              width: 0.8,
             ),
           ),
           child: Text(
-            bonus == null ? '百搭' : '+$bonus',
+            bonus == null ? '百搭' : (bonus! > 0 ? '+$bonus' : '0'),
             style: TextStyle(
               fontSize: bonus == null ? 7.5 : 8.5,
               fontWeight: FontWeight.w800,
               color: (bonus != null && bonus! > 0)
-                  ? Colors.white
-                  : Colors.white38,
+                  ? AppPalette.cardFace
+                  : Colors.white30,
               height: 1,
             ),
           ),
@@ -669,11 +693,12 @@ class _DrawerPill extends StatelessWidget {
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: highlight
-              ? AppPalette.emerald.withValues(alpha: 0.22)
+              ? AppPalette.emerald.withValues(alpha: 0.24)
               : AppPalette.surfaceElevated,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(6),
           border: Border.all(
             color: highlight ? AppPalette.emerald : AppPalette.borderSubtle,
+            width: highlight ? 1.4 : 1.0,
           ),
         ),
         child: Text(

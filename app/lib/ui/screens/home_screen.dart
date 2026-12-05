@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../audio/game_audio.dart';
 import '../../engine/types.dart';
 import '../../net/room_host.dart';
+import '../../state/ai_pace_prefs.dart';
 import '../../state/game_serialization.dart';
 import '../../state/solo_controller.dart';
 import '../../state/storage.dart';
@@ -302,7 +303,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   builder: (_, bgmOn, _) => SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('背景音乐（BGM）'),
-                    subtitle: const Text('原创 16-bit 风格大厅/对局/最终轮配乐（连麦自动闪避）'),
+                    subtitle: const Text('复古 8-bit 掌机风格大厅/对局/决胜配乐（连麦自动闪避）'),
                     value: bgmOn,
                     onChanged: (v) =>
                         unawaited(GameAudioManager.instance.setBgmEnabled(v)),
@@ -313,7 +314,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   builder: (_, sfxOn, _) => SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('对局音效（SFX）'),
-                    subtitle: const Text('取球、捕捉、进化、最终轮与胜利提示音'),
+                    subtitle: const Text('取球、捕捉、进化、最终轮与胜利 8-bit 提示音'),
                     value: sfxOn,
                     onChanged: (v) =>
                         unawaited(GameAudioManager.instance.setSfxEnabled(v)),
@@ -324,9 +325,49 @@ class _HomeScreenState extends State<HomeScreen> {
                   builder: (_, animOn, _) => SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('桌面动画特效'),
-                    subtitle: const Text('飞牌、飞球、进化光环与翻牌入场'),
+                    subtitle: const Text('飞牌、飞球、对手动作气泡、进化光环与翻牌入场'),
                     value: animOn,
                     onChanged: (v) => unawaited(TableFxPrefs.setEnabled(v)),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ValueListenableBuilder<AiPaceSpeed>(
+                  valueListenable: AiPacePrefs.speed,
+                  builder: (_, pace, _) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        '电脑出牌节奏',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        '控制每名电脑操作后的停顿展示时间（局内随时可调）',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppPalette.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SegmentedButton<AiPaceSpeed>(
+                        segments: [
+                          for (final s in AiPaceSpeed.values)
+                            ButtonSegment<AiPaceSpeed>(
+                              value: s,
+                              label: Text(s.labelZh),
+                            ),
+                        ],
+                        selected: {pace},
+                        onSelectionChanged: (sel) {
+                          if (sel.isNotEmpty) {
+                            unawaited(AiPacePrefs.setSpeed(sel.first));
+                          }
+                        },
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -359,56 +400,42 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF0B1324), Color(0xFF162544), Color(0xFF1B1938)],
-          ),
-        ),
+      body: RetroFeltBackground(
         child: SafeArea(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
               : ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
                   children: [
-                    // Hero brand header.
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        for (final t in const [
-                          PayableToken.red,
-                          PayableToken.blue,
-                          PayableToken.yellow,
-                          PayableToken.pink,
-                          PayableToken.master,
-                        ]) ...[
-                          PokeBallOrb(token: t, size: 30),
-                          const SizedBox(width: 6),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 14),
+                    // Hero brand header: Poké Ball & Pikachu retro showcase emblem.
+                    const _HomeCoverEmblem(),
+                    const SizedBox(height: 12),
                     const Text(
                       '璀璨宝石：宝可梦',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 28,
+                        fontSize: 27,
                         fontWeight: FontWeight.w900,
-                        letterSpacing: 0.5,
+                        letterSpacing: 1.0,
+                        color: AppPalette.gold,
+                        shadows: [
+                          Shadow(
+                            color: AppPalette.borderPixel,
+                            offset: Offset(0, 2.5),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 5),
                     const Text(
                       '收集宝可梦球 · 捕捉与免费进化 · 率先 18 分夺冠',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 12,
                         color: AppPalette.textSecondary,
                       ),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 22),
 
                     // Recover interrupted host room checkpoint if present.
                     if (_hostCheckpoint != null) ...[
@@ -549,31 +576,27 @@ class _ActionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(10),
       child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppPalette.surface.withValues(alpha: 0.9),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: accent.withValues(alpha: 0.65), width: 1.5),
-          boxShadow: [
-            BoxShadow(
-              color: accent.withValues(alpha: 0.14),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
+        padding: const EdgeInsets.all(15),
+        decoration: retroPanelDecoration(
+          color: AppPalette.surface.withValues(alpha: 0.94),
+          borderColor: accent.withValues(alpha: 0.8),
+          borderWidth: 1.7,
+          radius: 10,
+          hardShadowOffset: 2.5,
         ),
         child: Row(
           children: [
             Container(
-              width: 48,
-              height: 48,
+              width: 46,
+              height: 46,
               decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(14),
+                color: accent.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: accent.withValues(alpha: 0.6)),
               ),
-              child: Icon(icon, size: 28, color: accent),
+              child: Icon(icon, size: 26, color: accent),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -583,7 +606,7 @@ class _ActionCard extends StatelessWidget {
                   Text(
                     title,
                     style: const TextStyle(
-                      fontSize: 17,
+                      fontSize: 16.5,
                       fontWeight: FontWeight.w900,
                     ),
                   ),
@@ -591,7 +614,7 @@ class _ActionCard extends StatelessWidget {
                   Text(
                     subtitle,
                     style: const TextStyle(
-                      fontSize: 12,
+                      fontSize: 11.5,
                       color: AppPalette.textSecondary,
                     ),
                   ),
@@ -626,31 +649,34 @@ class _CompactTileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(10),
       child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppPalette.surface.withValues(alpha: 0.86),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: accent.withValues(alpha: 0.5), width: 1.2),
+        padding: const EdgeInsets.all(13),
+        decoration: retroPanelDecoration(
+          color: AppPalette.surface.withValues(alpha: 0.92),
+          borderColor: accent.withValues(alpha: 0.72),
+          borderWidth: 1.5,
+          radius: 10,
+          hardShadowOffset: 2.5,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              width: 40,
-              height: 40,
+              width: 38,
+              height: 38,
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: accent.withValues(alpha: 0.55)),
               ),
-              child: Icon(icon, size: 22, color: accent),
+              child: Icon(icon, size: 21, color: accent),
             ),
             const SizedBox(height: 10),
             Text(
               title,
               style: const TextStyle(
-                fontSize: 15.5,
+                fontSize: 15,
                 fontWeight: FontWeight.w900,
               ),
             ),
@@ -658,12 +684,103 @@ class _CompactTileCard extends StatelessWidget {
             Text(
               subtitle,
               style: const TextStyle(
-                fontSize: 11.5,
+                fontSize: 11,
                 color: AppPalette.textSecondary,
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Retro cartridge showcase cover emblem: Poké Ball + Pikachu + 6 authentic balls.
+class _HomeCoverEmblem extends StatelessWidget {
+  const _HomeCoverEmblem();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: retroPanelDecoration(
+        color: AppPalette.bgMid.withValues(alpha: 0.9),
+        borderColor: AppPalette.gold.withValues(alpha: 0.7),
+        borderWidth: 1.8,
+        radius: 10,
+        hardShadowOffset: 3.0,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 184,
+            height: 108,
+            child: Stack(
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: 118,
+                  height: 118,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        AppPalette.gold.withValues(alpha: 0.28),
+                        const Color(0xFFD9383A).withValues(alpha: 0.12),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+                const Positioned(
+                  left: 16,
+                  top: 12,
+                  child: PokeBallOrb(
+                    token: PayableToken.red,
+                    size: 80,
+                  ),
+                ),
+                Positioned(
+                  right: 10,
+                  top: 4,
+                  child: Image.asset(
+                    'assets/sprites/25.png',
+                    width: 96,
+                    height: 96,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.medium,
+                    errorBuilder: (_, _, _) => const Padding(
+                      padding: EdgeInsets.only(top: 14, right: 8),
+                      child: PokeBallOrb(
+                        token: PayableToken.master,
+                        size: 64,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (final t in const [
+                PayableToken.red,
+                PayableToken.blue,
+                PayableToken.yellow,
+                PayableToken.pink,
+                PayableToken.black,
+                PayableToken.master,
+              ]) ...[
+                PokeBallOrb(token: t, size: 22),
+                const SizedBox(width: 6),
+              ],
+            ],
+          ),
+        ],
       ),
     );
   }

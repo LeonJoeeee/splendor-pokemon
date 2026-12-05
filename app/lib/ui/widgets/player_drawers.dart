@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../engine/engine.dart';
 import '../theme.dart';
+import 'card_helpers.dart';
 import 'card_tile.dart';
 import 'pokeball_widget.dart';
 import 'pokemon_sprite.dart';
@@ -11,6 +12,7 @@ Future<void> showReservedSheet({
   required BuildContext context,
   required PlayerState player,
   required bool canActNow,
+  Set<String> evolutionTargetIds = const {},
   required void Function(CardDef card) onTapCard,
 }) {
   return showModalBottomSheet<void>(
@@ -49,7 +51,7 @@ Future<void> showReservedSheet({
               )
             else
               SizedBox(
-                height: 165,
+                height: 158,
                 child: Row(
                   children: [
                     for (var i = 0; i < player.reserved.length; i++) ...[
@@ -58,7 +60,11 @@ Future<void> showReservedSheet({
                         child: BoardCardTile(
                           card: player.reserved[i],
                           affordable: canAfford(player, player.reserved[i]),
-                          isEvolutionTarget: false,
+                          buyStatus:
+                              evaluateCardBuyStatus(player, player.reserved[i]),
+                          isEvolutionTarget:
+                              evolutionTargetIds.contains(player.reserved[i].id),
+                          viewerBonuses: player.bonuses,
                           onTap: () {
                             Navigator.of(ctx).pop();
                             onTapCard(player.reserved[i]);
@@ -71,18 +77,15 @@ Future<void> showReservedSheet({
                       Expanded(
                         child: Container(
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: Colors.white12,
-                              style: BorderStyle.solid,
-                            ),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(color: AppPalette.borderSubtle),
                           ),
                           alignment: Alignment.center,
                           child: const Text(
                             '空位',
                             style: TextStyle(
                               fontSize: 12,
-                              color: Colors.white24,
+                              color: Colors.white30,
                             ),
                           ),
                         ),
@@ -110,7 +113,7 @@ Future<void> showPlayerInspectorSheet({
     showDragHandle: true,
     builder: (ctx) => DraggableScrollableSheet(
       expand: false,
-      initialChildSize: 0.62,
+      initialChildSize: 0.65,
       minChildSize: 0.4,
       maxChildSize: 0.88,
       builder: (_, scrollController) => ListView(
@@ -129,13 +132,16 @@ Future<void> showPlayerInspectorSheet({
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: AppPalette.gold.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(10),
+                  color: AppPalette.gold.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(
+                    color: AppPalette.gold.withValues(alpha: 0.65),
+                  ),
                 ),
                 child: Text(
                   '${player.points} 分 · 已进化 ${player.evolved.length}',
                   style: const TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w800,
                     color: AppPalette.gold,
                   ),
@@ -146,7 +152,7 @@ Future<void> showPlayerInspectorSheet({
           if (enlargedVideo != null) ...[
             const SizedBox(height: 12),
             ClipRRect(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(10),
               child: AspectRatio(
                 aspectRatio: 4 / 3,
                 child: enlargedVideo,
@@ -157,9 +163,10 @@ Future<void> showPlayerInspectorSheet({
           // Hand tokens + bonuses summary.
           Container(
             padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
+            decoration: retroPanelDecoration(
               color: AppPalette.surface,
-              borderRadius: BorderRadius.circular(12),
+              radius: 8,
+              hardShadowOffset: 1.5,
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -202,19 +209,30 @@ Future<void> showPlayerInspectorSheet({
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
-                        vertical: 8,
+                        vertical: 7,
                       ),
-                      decoration: BoxDecoration(
+                      decoration: retroPanelDecoration(
                         color: AppPalette.bgMid,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.white24),
+                        radius: 7,
+                        hardShadowOffset: 1,
                       ),
-                      child: Text(
-                        '🔒 第 ${c.stage} 阶暗牌',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppPalette.textSecondary,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.lock_outline_rounded,
+                            size: 14,
+                            color: AppPalette.textSecondary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '第 ${c.stage} 阶暗牌',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppPalette.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
                     )
                   else
@@ -247,66 +265,7 @@ Future<void> showPlayerInspectorSheet({
               runSpacing: 8,
               children: [
                 for (final c in player.purchased)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppPalette.surfaceElevated,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: c.canEvolve && player.bonuses.meets(c.evolveCost!)
-                            ? AppPalette.cyanEvo
-                            : AppPalette.borderSubtle,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        PokemonSprite(
-                          dexId: c.dexId,
-                          nameZh: c.nameZh,
-                          accentColor: c.bonus,
-                          size: 28,
-                        ),
-                        const SizedBox(width: 6),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${c.nameZh} ${c.points > 0 ? "${c.points}分" : ""}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            Row(
-                              children: [
-                                BonusBadge(
-                                  color: c.bonus,
-                                  amount: c.bonusAmount,
-                                  fontSize: 9,
-                                ),
-                                if (c.canEvolve) ...[
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    player.bonuses.meets(c.evolveCost!)
-                                        ? '⤴条件已满'
-                                        : '可进化',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: player.bonuses.meets(c.evolveCost!)
-                                          ? AppPalette.cyanEvo
-                                          : AppPalette.textSecondary,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
+                  _OwnedPokemonChip(player: player, card: c),
               ],
             ),
           if (player.evolved.isNotEmpty) ...[
@@ -340,6 +299,95 @@ Future<void> showPlayerInspectorSheet({
   );
 }
 
+class _OwnedPokemonChip extends StatelessWidget {
+  final PlayerState player;
+  final CardDef card;
+
+  const _OwnedPokemonChip({required this.player, required this.card});
+
+  @override
+  Widget build(BuildContext context) {
+    final evoReq = primaryEvolveRequirement(card);
+    final evoTarget = speciesRepresentative(card.evolvesToSpeciesId);
+    final met = card.canEvolve && player.bonuses.meets(card.evolveCost!);
+    final cur = evoReq != null ? player.bonuses[evoReq.$1] : 0;
+    final req = evoReq?.$2 ?? 0;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: retroPanelDecoration(
+        color: AppPalette.surfaceElevated,
+        borderColor: met ? AppPalette.cyanEvo : AppPalette.borderSubtle,
+        borderWidth: met ? 1.5 : 1.1,
+        radius: 7,
+        hardShadowOffset: 1.5,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          PokemonSprite(
+            dexId: card.dexId,
+            nameZh: card.nameZh,
+            accentColor: card.bonus,
+            size: 28,
+          ),
+          const SizedBox(width: 6),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${card.nameZh}${card.points > 0 ? " ${card.points}分" : ""}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  BonusBadge(
+                    color: card.bonus,
+                    amount: card.bonusAmount,
+                    fontSize: 9,
+                  ),
+                ],
+              ),
+              if (evoReq != null && evoTarget != null) ...[
+                const SizedBox(height: 3),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '→ ${evoTarget.nameZh}',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: met ? AppPalette.cyanEvo : AppPalette.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    MiniBallIcon.fromColor(evoReq.$1, size: 11),
+                    const SizedBox(width: 2.5),
+                    Text(
+                      met ? '已满($cur/$req)↑' : '$cur/$req(差${req - cur})',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: met ? AppPalette.cyanEvo : AppPalette.gold,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 Future<void> showQuickRulesSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
@@ -366,7 +414,7 @@ Future<void> showQuickRulesSheet(BuildContext context) {
           _RuleBlock(
             title: '2. 每回合四选一主动作',
             body: '• 取 3 颗不同色普通宝可梦球（不可直接拿大师球）；\n'
-                '• 取 2 颗同色普通球（仅当该色库存 ≥ 4）；\n'
+                '• 取 2 颗同色普通球（仅当该色库存 >= 4）；\n'
                 '• 预订 1 张普通卡（上限 3 张，稀有/传说不可预订），同时获得 1 颗大师球；\n'
                 '• 捕捉 1 张展示区或预订区的宝可梦卡（永久加成自动抵扣对应颜色，大师球可百搭补足缺口）。',
           ),

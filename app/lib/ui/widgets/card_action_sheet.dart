@@ -1,10 +1,11 @@
-// On-demand bottom action sheet when tapping any Pokémon card on board or in reserved hand.
+// On-demand retro Pokédex card detail & action sheet when tapping any Pokémon card.
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/cards.dart';
 import '../../engine/engine.dart';
 import '../../state/game_session.dart';
 import '../theme.dart';
+import 'card_helpers.dart';
 import 'pokeball_widget.dart';
 import 'pokemon_sprite.dart';
 
@@ -91,20 +92,20 @@ class _CardActionSheetContent extends StatelessWidget {
           },
       };
 
-  List<String> _evolutionChainNames() {
+  List<CardDef> _evolutionChainCards() {
     if (card.kind != CardKind.normal) return const [];
-    // Walk backwards to stage 1 species, then forwards.
     String rootSpecies = card.speciesId;
     for (var step = 0; step < 2; step++) {
       final prev = allCards.where((c) => c.evolvesToSpeciesId == rootSpecies);
       if (prev.isEmpty) break;
       rootSpecies = prev.first.speciesId;
     }
-    final chain = <String>[];
+    final chain = <CardDef>[];
     String? cur = rootSpecies;
     for (var step = 0; step < 3 && cur != null; step++) {
-      final sample = allCards.firstWhere((c) => c.speciesId == cur);
-      chain.add(sample.nameZh);
+      final sample = speciesRepresentative(cur);
+      if (sample == null) break;
+      chain.add(sample);
       cur = sample.evolvesToSpeciesId;
     }
     return chain.length > 1 ? chain : const [];
@@ -121,7 +122,14 @@ class _CardActionSheetContent extends StatelessWidget {
         canActNow &&
         card.kind == CardKind.normal &&
         (viewer?.reserved.length ?? maxReserved) < maxReserved;
-    final chain = _evolutionChainNames();
+    final chain = _evolutionChainCards();
+    final evoReq = primaryEvolveRequirement(card);
+    final evoTarget = speciesRepresentative(card.evolvesToSpeciesId);
+    final evoCurrent =
+        (viewer != null && evoReq != null) ? viewer!.bonuses[evoReq.$1] : 0;
+    final evoMet = viewer != null &&
+        card.canEvolve &&
+        viewer!.bonuses.meets(card.evolveCost!);
 
     return SafeArea(
       child: Padding(
@@ -130,21 +138,32 @@ class _CardActionSheetContent extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Header: Sprite + Name + Points + Bonus.
+            // Header: Archival Card Sprite + Name + Points + Bonus.
             Row(
               children: [
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppPalette.cardFace,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: bonusVis.primary, width: 2.5),
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [AppPalette.cardFace, bonusVis.cardTint],
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: bonusVis.primary, width: 2.4),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x99060E0B),
+                        offset: Offset(0, 2.5),
+                        blurRadius: 0,
+                      ),
+                    ],
                   ),
                   child: PokemonSprite(
                     dexId: card.dexId,
                     nameZh: card.nameZh,
                     accentColor: card.bonus,
-                    size: 72,
+                    size: 70,
                   ),
                 ),
                 const SizedBox(width: 14),
@@ -154,11 +173,14 @@ class _CardActionSheetContent extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          Text(
-                            card.nameZh,
-                            style: const TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w900,
+                          Flexible(
+                            child: Text(
+                              card.nameZh,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w900,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -169,7 +191,7 @@ class _CardActionSheetContent extends StatelessWidget {
                             ),
                             decoration: BoxDecoration(
                               color: AppPalette.gold.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(6),
                               border: Border.all(color: AppPalette.gold),
                             ),
                             child: Text(
@@ -208,7 +230,7 @@ class _CardActionSheetContent extends StatelessWidget {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            '${bonusVis.nameZh}折扣 +${card.bonusAmount}',
+                            '${bonusVis.ballTypeZh}折扣 +${card.bonusAmount}',
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -222,51 +244,98 @@ class _CardActionSheetContent extends StatelessWidget {
               ],
             ),
 
-            // Evolution info.
-            if (chain.isNotEmpty || card.canEvolve) ...[
+            // Evolution chain & exact permanent discount requirement.
+            if (chain.isNotEmpty || (evoReq != null && evoTarget != null)) ...[
               const SizedBox(height: 12),
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: AppPalette.cyanEvo.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: AppPalette.cyanEvo.withValues(alpha: 0.35),
-                  ),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: retroPanelDecoration(
+                  color: const Color(0xFF0E2D36),
+                  borderColor: evoMet
+                      ? AppPalette.cyanEvo
+                      : AppPalette.cyanEvo.withValues(alpha: 0.45),
+                  radius: 8,
+                  hardShadowOffset: 1.5,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (chain.isNotEmpty)
-                      Text(
-                        '进化链：${chain.join('  →  ')}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: AppPalette.cyanEvo,
-                        ),
-                      ),
-                    if (card.canEvolve) ...[
-                      const SizedBox(height: 4),
-                      Row(
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 4,
+                        runSpacing: 4,
                         children: [
                           const Text(
-                            '进化条件（回合末免费，需永久加成）：',
+                            '进化链：',
                             style: TextStyle(
                               fontSize: 11.5,
                               color: AppPalette.textSecondary,
                             ),
                           ),
-                          for (final c in colorOrder)
-                            if (card.evolveCost![c] > 0) ...[
-                              BonusBadge(
-                                color: c,
-                                amount: card.evolveCost![c],
-                                fontSize: 10.5,
+                          for (var i = 0; i < chain.length; i++) ...[
+                            if (i > 0)
+                              const Text(
+                                '→',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppPalette.gold,
+                                ),
                               ),
-                              const SizedBox(width: 4),
-                            ],
+                            PokemonSprite(
+                              dexId: chain[i].dexId,
+                              nameZh: chain[i].nameZh,
+                              accentColor: chain[i].bonus,
+                              size: 20,
+                            ),
+                            Text(
+                              chain[i].nameZh,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: chain[i].speciesId == card.speciesId
+                                    ? FontWeight.w900
+                                    : FontWeight.w600,
+                                color: chain[i].speciesId == card.speciesId
+                                    ? AppPalette.gold
+                                    : AppPalette.cyanEvo,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    if (evoReq != null && evoTarget != null) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Text(
+                            '免费进化至 ${evoTarget.nameZh} 需永久折扣：',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AppPalette.textSecondary,
+                            ),
+                          ),
+                          BonusBadge(
+                            color: evoReq.$1,
+                            amount: evoReq.$2,
+                            fontSize: 10.5,
+                          ),
+                          if (viewer != null)
+                            Text(
+                              evoMet
+                                  ? '已满足($evoCurrent/${evoReq.$2})↑'
+                                  : '当前 $evoCurrent/${evoReq.$2}（还差 ${evoReq.$2 - evoCurrent} 张）',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: evoMet
+                                    ? AppPalette.emerald
+                                    : AppPalette.gold,
+                              ),
+                            ),
                         ],
                       ),
                     ],
@@ -279,10 +348,10 @@ class _CardActionSheetContent extends StatelessWidget {
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
+              decoration: retroPanelDecoration(
                 color: AppPalette.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppPalette.borderSubtle),
+                radius: 8,
+                hardShadowOffset: 1.5,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,10 +368,19 @@ class _CardActionSheetContent extends StatelessWidget {
                       const SizedBox(width: 6),
                       Wrap(
                         spacing: 6,
+                        runSpacing: 4,
                         children: [
                           for (final t in payableOrder)
                             if (card.cost[t] > 0)
-                              CostPip(token: t, amount: card.cost[t], size: 22),
+                              CostPip(
+                                token: t,
+                                amount: card.cost[t],
+                                size: 22,
+                                coveredByBonus: viewer != null &&
+                                    t.asBallColor != null &&
+                                    viewer!.bonuses[t.asBallColor!] >=
+                                        card.cost[t],
+                              ),
                         ],
                       ),
                     ],
@@ -312,21 +390,27 @@ class _CardActionSheetContent extends StatelessWidget {
                     if (payment != null)
                       Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.check_circle,
                             size: 16,
-                            color: AppPalette.emerald,
+                            color: payment.payment.master == 0
+                                ? AppPalette.emerald
+                                : AppPalette.gold,
                           ),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
                               payment.payment.total == 0
                                   ? '加成已完全抵扣，本次免费捕捉！'
-                                  : '抵扣后实付：${_formatPool(payment.payment)}',
-                              style: const TextStyle(
+                                  : payment.payment.master > 0
+                                      ? '需用大师球补缺 · 实付：${_formatPool(payment.payment)}'
+                                      : '直接可捕 · 抵扣后实付：${_formatPool(payment.payment)}',
+                              style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w700,
-                                color: AppPalette.emerald,
+                                color: payment.payment.master == 0
+                                    ? AppPalette.emerald
+                                    : AppPalette.gold,
                               ),
                             ),
                           ),
@@ -338,7 +422,7 @@ class _CardActionSheetContent extends StatelessWidget {
                           const Icon(
                             Icons.info_outline,
                             size: 16,
-                            color: Colors.amberAccent,
+                            color: AppPalette.gold,
                           ),
                           const SizedBox(width: 6),
                           Expanded(
@@ -347,7 +431,7 @@ class _CardActionSheetContent extends StatelessWidget {
                               style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w700,
-                                color: Colors.amberAccent,
+                                color: AppPalette.gold,
                               ),
                             ),
                           ),
@@ -367,14 +451,12 @@ class _CardActionSheetContent extends StatelessWidget {
                     child: OutlinedButton.icon(
                       onPressed: canReserveNow ? onReserve : null,
                       style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
                         side: BorderSide(
                           color: canReserveNow
                               ? AppPalette.legendaryAccent
                               : Colors.white24,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          width: 1.5,
                         ),
                       ),
                       icon: const Icon(Icons.bookmark_add_outlined, size: 18),
@@ -397,13 +479,12 @@ class _CardActionSheetContent extends StatelessWidget {
                   child: FilledButton.icon(
                     onPressed: (canActNow && payment != null) ? onBuy : null,
                     style: FilledButton.styleFrom(
-                      backgroundColor: AppPalette.emerald,
-                      foregroundColor: const Color(0xFF06281E),
+                      backgroundColor: payment != null && payment.payment.master > 0
+                          ? AppPalette.gold
+                          : AppPalette.emerald,
+                      foregroundColor: AppPalette.inkDark,
                       disabledBackgroundColor: Colors.white12,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
                     ),
                     icon: const Icon(Icons.catching_pokemon, size: 20),
                     label: Text(

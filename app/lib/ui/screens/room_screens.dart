@@ -180,31 +180,49 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
               ],
             ],
           ),
-          body: ListView(
-            padding: const EdgeInsets.all(18),
-            children: [
-              // Room code banner card.
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppPalette.surface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: AppPalette.gold.withValues(alpha: 0.65),
-                    width: 1.5,
+          body: RetroFeltBackground(
+            child: ListView(
+              padding: const EdgeInsets.all(18),
+              children: [
+                // Room code banner card.
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: retroPanelDecoration(
+                    color: AppPalette.surface,
+                    borderColor: AppPalette.gold,
+                    borderWidth: 1.6,
+                    radius: 10,
+                    hardShadowOffset: 2.5,
                   ),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      c.connectionState == TransportConnectionState.connected
-                          ? '🟢 房间已就绪'
-                          : '🟡 连接中…',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppPalette.textSecondary,
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: c.connectionState ==
+                                      TransportConnectionState.connected
+                                  ? AppPalette.emerald
+                                  : AppPalette.gold,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            c.connectionState ==
+                                    TransportConnectionState.connected
+                                ? '房间已就绪'
+                                : '连接中…',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppPalette.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
                     const SizedBox(height: 6),
                     Text(
                       c.roomCode ?? '------',
@@ -365,6 +383,7 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                   ),
                 ),
             ],
+            ),
           ),
         );
       },
@@ -467,8 +486,9 @@ class _JoinLanRoomScreenState extends State<JoinLanRoomScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('加入好友房间')),
-      body: ListView(
-        padding: const EdgeInsets.all(18),
+      body: RetroFeltBackground(
+        child: ListView(
+          padding: const EdgeInsets.all(18),
         children: [
           if (widget.onJoinRemoteCode != null) ...[
             const Text(
@@ -579,6 +599,7 @@ class _JoinLanRoomScreenState extends State<JoinLanRoomScreen> {
             Text(_error!, style: const TextStyle(color: Colors.redAccent)),
           ],
         ],
+        ),
       ),
     );
   }

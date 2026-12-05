@@ -52,6 +52,8 @@ abstract class GameSessionController extends ChangeNotifier {
   int? get viewerIndex;
 
   bool get isOnline;
+  /// True when this device controls AI turn pacing (solo sessions and multiplayer host).
+  bool get canControlAiPace => !isOnline;
   String? get roomCode;
   bool get isAiThinking;
   String? get statusBanner;

@@ -20,6 +20,7 @@ Future<void> main(List<String> args) async {
   final text = await cardsFile.readAsString();
   final matches = RegExp(r'"dexId"\s*:\s*(\d+)').allMatches(text);
   final dexIds = <int>{
+    25, // Pikachu home screen cover emblem
     for (final m in matches) int.parse(m.group(1)!),
   }.toList()
     ..sort();

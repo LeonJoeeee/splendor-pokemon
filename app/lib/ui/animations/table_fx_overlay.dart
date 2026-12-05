@@ -3,7 +3,9 @@
 // Guarantees:
 // - Strictly IgnorePointer(ignoring: true): NEVER blocks thumb input on cards or Pokéballs.
 // - Every transient AnimationController disposes immediately on completion, clearAll(), and dispose().
-// - Caps concurrent FX items to keep frame times flat even during rapid 4P AI turns.
+// - Caps concurrent FX items & deduplicates per-seat callout slots so animations never pile up.
+// - Deliberate, readable tabletop timings (~1.8-2.0x slower than early prototype) plus
+//   classic Pokémon double-border RPG Opponent Action Callout bubbles directly below acting seats.
 // - Respects both user animation toggle (`TableFxPrefs.animationsEnabled`) and OS Reduce Motion.
 import 'dart:math' as math;
 
@@ -78,7 +80,7 @@ class TableFxController {
   }
 }
 
-/// Smooth 3D Y-axis card-flip reveal when a new Pokémon refills a board slot.
+/// Smooth, legible 3D Y-axis card-flip reveal when a new Pokémon refills a board slot.
 class CardRefillReveal extends StatefulWidget {
   final String cardKeyId;
   final bool enabled;
@@ -106,7 +108,7 @@ class _CardRefillRevealState extends State<CardRefillReveal>
     _lastId = widget.cardKeyId;
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 280),
+      duration: const Duration(milliseconds: 540),
       value: 1.0,
     );
   }
@@ -141,7 +143,7 @@ class _CardRefillRevealState extends State<CardRefillReveal>
       builder: (context, child) {
         if (_ctrl.value >= 0.999) return child!;
         final t = Curves.easeOutBack.transform(_ctrl.value.clamp(0.0, 1.0));
-        final angle = (1.0 - t) * (math.pi * 0.42);
+        final angle = (1.0 - t) * (math.pi * 0.44);
         return Transform(
           alignment: Alignment.center,
           transformHitTests: false,
@@ -149,7 +151,7 @@ class _CardRefillRevealState extends State<CardRefillReveal>
             ..setEntry(3, 2, 0.0016)
             ..rotateY(angle),
           child: Opacity(
-            opacity: _ctrl.value.clamp(0.15, 1.0),
+            opacity: _ctrl.value.clamp(0.18, 1.0),
             child: child,
           ),
         );
@@ -160,19 +162,21 @@ class _CardRefillRevealState extends State<CardRefillReveal>
 
 class _ActiveFxItem {
   final int id;
+  final String? slotTag;
   final AnimationController controller;
   final Widget Function(BuildContext context, double t, Size overlaySize)
       builder;
 
   _ActiveFxItem({
     required this.id,
+    this.slotTag,
     required this.controller,
     required this.builder,
   });
 }
 
 /// Full-bleed non-blocking overlay rendering flying cards, Pokéballs, evolution bursts,
-/// and final-round shockwave banners above the tabletop.
+/// retro RPG opponent action callouts, and final-round shockwave banners.
 class TableFxOverlay extends StatefulWidget {
   final TableFxController controller;
   final TableAnchorRegistry anchors;
@@ -189,7 +193,7 @@ class TableFxOverlay extends StatefulWidget {
 
 class _TableFxOverlayState extends State<TableFxOverlay>
     with TickerProviderStateMixin {
-  static const int _maxConcurrentFx = 16;
+  static const int _maxConcurrentFx = 18;
 
   final GlobalKey _overlayKey = GlobalKey();
   final List<_ActiveFxItem> _items = [];
@@ -239,17 +243,32 @@ class _TableFxOverlayState extends State<TableFxOverlay>
 
   void _spawn({
     required Duration duration,
+    String? slotTag,
     required Widget Function(BuildContext context, double t, Size overlaySize)
         builder,
   }) {
     if (!mounted) return;
+    // Deduplicate single-slot animations (e.g. opponent action callout bubbles per seat).
+    if (slotTag != null) {
+      for (var i = _items.length - 1; i >= 0; i--) {
+        if (_items[i].slotTag == slotTag) {
+          _items[i].controller.dispose();
+          _items.removeAt(i);
+        }
+      }
+    }
     while (_items.length >= _maxConcurrentFx) {
       final oldest = _items.removeAt(0);
       oldest.controller.dispose();
     }
     final id = _nextId++;
     final ctrl = AnimationController(vsync: this, duration: duration);
-    final item = _ActiveFxItem(id: id, controller: ctrl, builder: builder);
+    final item = _ActiveFxItem(
+      id: id,
+      slotTag: slotTag,
+      controller: ctrl,
+      builder: builder,
+    );
     _items.add(item);
     widget.controller.activeCountForTest = _items.length;
 
@@ -303,6 +322,12 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     return Offset(size.width * 0.50, size.height * 0.80);
   }
 
+  bool _isOpponent(int actorIndex, int? viewerIndex) =>
+      viewerIndex != null && actorIndex != viewerIndex;
+
+  String _actorLabel(String rawName, int actorIndex) =>
+      rawName.isNotEmpty ? rawName : '玩家${actorIndex + 1}';
+
   void _handleEvents(List<TableFxEvent> events, int? viewerIndex) {
     if (!mounted) return;
     if (!TableFxPrefs.animationsEnabled.value) return;
@@ -325,6 +350,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
             end: end,
             card: ev.card,
             glowColor: AppPalette.gold,
+            duration: const Duration(milliseconds: 880),
           );
           if (ev.pointsGained > 0) {
             _spawnPopup(
@@ -333,7 +359,18 @@ class _TableFxOverlayState extends State<TableFxOverlay>
               color: AppPalette.gold,
             );
           }
-          // Prioritize Master Balls first when capping payment orbs to 5 so Legendary/Rare Master spends always show!
+          if (_isOpponent(ev.actorIndex, viewerIndex)) {
+            _spawnOpponentCallout(
+              actorIndex: ev.actorIndex,
+              anchor: end,
+              accent: AppPalette.gold,
+              actorName: _actorLabel(ev.actorName, ev.actorIndex),
+              verb: '捕捉 ${ev.card.nameZh}',
+              badgeText: ev.pointsGained > 0 ? '+${ev.pointsGained}分' : null,
+              spriteCard: ev.card,
+            );
+          }
+          // Prioritize Master Balls first when capping payment orbs to 5.
           final masters =
               ev.paidTokens.where((t) => t == PayableToken.master);
           final colored =
@@ -345,7 +382,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
               start: end,
               end: _bankCenter(box, tok, size),
               token: tok,
-              delayFrac: i * 0.10,
+              delayFrac: i * 0.09,
             );
           }
         case ReserveCardFx():
@@ -364,7 +401,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
             end: end,
             card: ev.card,
             glowColor: visualOfToken(PayableToken.master).primary,
-            duration: const Duration(milliseconds: 390),
+            duration: const Duration(milliseconds: 820),
           );
           if (ev.gotMasterBall) {
             _spawnFlyingBall(
@@ -372,6 +409,19 @@ class _TableFxOverlayState extends State<TableFxOverlay>
               end: end,
               token: PayableToken.master,
               delayFrac: 0.14,
+            );
+          }
+          if (_isOpponent(ev.actorIndex, viewerIndex)) {
+            _spawnOpponentCallout(
+              actorIndex: ev.actorIndex,
+              anchor: end,
+              accent: AppPalette.legendaryAccent,
+              actorName: _actorLabel(ev.actorName, ev.actorIndex),
+              verb: ev.card != null
+                  ? '预订 ${ev.card!.nameZh}'
+                  : '盲订第${ev.blindDeckStage ?? 1}阶',
+              spriteCard: ev.card,
+              tokens: ev.gotMasterBall ? const [PayableToken.master] : const [],
             );
           }
         case EvolveCardFx():
@@ -390,13 +440,24 @@ class _TableFxOverlayState extends State<TableFxOverlay>
             end: dest,
             card: ev.toCard,
             glowColor: AppPalette.cyanEvo,
-            duration: const Duration(milliseconds: 460),
+            duration: const Duration(milliseconds: 920),
           );
           _spawnPopup(
             origin: Offset(origin.dx, (origin.dy - 26).clamp(56.0, size.height - 64)),
-            text: ev.vpGain > 0 ? '进化！+${ev.vpGain} 分' : '免费进化！',
+            text: ev.vpGain > 0 ? '进化! +${ev.vpGain}分' : '免费进化!',
             color: AppPalette.cyanEvo,
           );
+          if (_isOpponent(ev.actorIndex, viewerIndex)) {
+            _spawnOpponentCallout(
+              actorIndex: ev.actorIndex,
+              anchor: dest,
+              accent: AppPalette.cyanEvo,
+              actorName: _actorLabel(ev.actorName, ev.actorIndex),
+              verb: '进化→${ev.toCard.nameZh}',
+              badgeText: ev.vpGain > 0 ? '+${ev.vpGain}分' : '免费',
+              spriteCard: ev.toCard,
+            );
+          }
         case TakeTokensFx():
           final dest = _playerCenter(box, ev.actorIndex, viewerIndex, size);
           final list = ev.tokens.take(4).toList();
@@ -406,7 +467,17 @@ class _TableFxOverlayState extends State<TableFxOverlay>
               start: _bankCenter(box, tok, size),
               end: dest,
               token: tok,
-              delayFrac: i * 0.14,
+              delayFrac: i * 0.13,
+            );
+          }
+          if (_isOpponent(ev.actorIndex, viewerIndex)) {
+            _spawnOpponentCallout(
+              actorIndex: ev.actorIndex,
+              anchor: dest,
+              accent: AppPalette.emerald,
+              actorName: _actorLabel(ev.actorName, ev.actorIndex),
+              verb: '拿取',
+              tokens: list,
             );
           }
         case DiscardTokensFx():
@@ -421,6 +492,16 @@ class _TableFxOverlayState extends State<TableFxOverlay>
               delayFrac: i * 0.12,
             );
           }
+          if (_isOpponent(ev.actorIndex, viewerIndex)) {
+            _spawnOpponentCallout(
+              actorIndex: ev.actorIndex,
+              anchor: src,
+              accent: AppPalette.gold,
+              actorName: _actorLabel(ev.actorName, ev.actorIndex),
+              verb: '弃回',
+              tokens: list,
+            );
+          }
         case FinalRoundFx():
           _spawnFinalRoundBanner(ev.triggeredByName);
         case TurnSwitchFx():
@@ -430,30 +511,172 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     }
   }
 
+  /// Classic Pokémon RPG double-border speech callout anchored cleanly beneath
+  /// the acting opponent's top HUD card so human players always see what AI did.
+  void _spawnOpponentCallout({
+    required int actorIndex,
+    required Offset anchor,
+    required Color accent,
+    required String actorName,
+    required String verb,
+    String? badgeText,
+    CardDef? spriteCard,
+    List<PayableToken> tokens = const [],
+  }) {
+    _spawn(
+      duration: const Duration(milliseconds: 1450),
+      slotTag: 'callout_seat_$actorIndex',
+      builder: (_, rawT, size) {
+        final enter = rawT < 0.14
+            ? Curves.easeOutBack.transform(rawT / 0.14)
+            : rawT > 0.84
+                ? 1.0 - Curves.easeInCubic.transform((rawT - 0.84) / 0.16)
+                : 1.0;
+        const maxBubbleW = 210.0;
+        final desiredLeft = anchor.dx - maxBubbleW / 2;
+        final clampedLeft = desiredLeft
+            .clamp(8.0, math.max(8.0, size.width - maxBubbleW - 8.0))
+            .toDouble();
+        final topY = (anchor.dy + 34.0).clamp(58.0, size.height * 0.34).toDouble();
+
+        return Positioned(
+          key: Key('opp_callout_$actorIndex'),
+          left: clampedLeft,
+          top: topY - (1.0 - enter.clamp(0.0, 1.0)) * 8.0,
+          width: maxBubbleW,
+          child: Opacity(
+            opacity: enter.clamp(0.0, 1.0),
+            child: Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: AppPalette.cardFace,
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(color: AppPalette.inkDark, width: 2.0),
+                  boxShadow: [
+                    const BoxShadow(
+                      color: Color(0xB8060E0B),
+                      offset: Offset(0, 3),
+                      blurRadius: 0,
+                    ),
+                    BoxShadow(
+                      color: accent.withValues(alpha: 0.45),
+                      blurRadius: 8,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 4,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        color: accent,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    if (spriteCard != null) ...[
+                      PokemonSprite(
+                        dexId: spriteCard.dexId,
+                        nameZh: spriteCard.nameZh,
+                        accentColor: spriteCard.bonus,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+                    Flexible(
+                      child: Text(
+                        '▶ $actorName $verb',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w900,
+                          color: AppPalette.inkDark,
+                          height: 1.1,
+                        ),
+                      ),
+                    ),
+                    if (tokens.isNotEmpty) ...[
+                      const SizedBox(width: 5),
+                      for (var i = 0; i < tokens.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 2.5),
+                        MiniBallIcon(token: tokens[i], size: 15),
+                      ],
+                    ],
+                    if (badgeText != null) ...[
+                      const SizedBox(width: 5),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accent,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          badgeText,
+                          style: const TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w900,
+                            color: AppPalette.inkDark,
+                            height: 1.05,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _spawnFlyingCard({
     required Offset start,
     required Offset end,
     required CardDef? card,
     required Color glowColor,
-    Duration duration = const Duration(milliseconds: 430),
+    Duration duration = const Duration(milliseconds: 880),
   }) {
     final mid = Offset(
-      (start.dx + end.dx) * 0.5 + (start.dx < end.dx ? 26.0 : -26.0),
-      math.min(start.dy, end.dy) - 42.0,
+      (start.dx + end.dx) * 0.5 + (start.dx < end.dx ? 28.0 : -28.0),
+      math.min(start.dy, end.dy) - 48.0,
     );
     _spawn(
       duration: duration,
       builder: (_, rawT, _) {
-        final t = Curves.easeInOutCubic.transform(rawT);
-        final pos = _quadBezier(start, mid, end, t);
-        final scale = t < 0.35
-            ? 0.92 + (t / 0.35) * 0.24
-            : 1.16 - ((t - 0.35) / 0.65) * 0.56;
-        final opacity = t > 0.80 ? (1.0 - (t - 0.80) / 0.20) : 1.0;
-        final tilt = math.sin(t * math.pi) * (end.dx >= start.dx ? 0.12 : -0.12);
+        // First 22% of flight lifts & showcases the card right at its slot so
+        // the player clearly identifies which Pokémon was captured/reserved!
+        const liftFrac = 0.22;
+        final Offset pos;
+        final double scale;
+        final double tilt;
+        if (rawT < liftFrac) {
+          final lt = Curves.easeOutBack.transform(rawT / liftFrac);
+          pos = Offset(start.dx, start.dy - 14.0 * lt);
+          scale = 0.96 + 0.26 * lt;
+          tilt = 0.0;
+        } else {
+          final ft = Curves.easeInOutCubic
+              .transform(((rawT - liftFrac) / (1.0 - liftFrac)).clamp(0.0, 1.0));
+          final liftedStart = Offset(start.dx, start.dy - 14.0);
+          pos = _quadBezier(liftedStart, mid, end, ft);
+          scale = 1.22 - ft * 0.58;
+          tilt =
+              math.sin(ft * math.pi) * (end.dx >= start.dx ? 0.11 : -0.11);
+        }
+        final opacity = rawT > 0.84 ? (1.0 - (rawT - 0.84) / 0.16) : 1.0;
         return Positioned(
-          left: pos.dx - 32,
-          top: pos.dy - 42,
+          left: pos.dx - 38,
+          top: pos.dy - 51,
           child: Opacity(
             opacity: opacity.clamp(0.0, 1.0),
             child: Transform.rotate(
@@ -476,21 +699,21 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     required double delayFrac,
   }) {
     final mid = Offset(
-      (start.dx + end.dx) * 0.5 + ((token.index.isEven ? 1 : -1) * 24.0),
-      math.min(start.dy, end.dy) - 34.0,
+      (start.dx + end.dx) * 0.5 + ((token.index.isEven ? 1 : -1) * 26.0),
+      math.min(start.dy, end.dy) - 38.0,
     );
     _spawn(
-      duration: const Duration(milliseconds: 420),
+      duration: const Duration(milliseconds: 800),
       builder: (_, rawT, _) {
         if (rawT < delayFrac) return const SizedBox.shrink();
         final localT = ((rawT - delayFrac) / (1.0 - delayFrac)).clamp(0.0, 1.0);
         final t = Curves.easeOutCubic.transform(localT);
         final pos = _quadBezier(start, mid, end, t);
-        final scale = 0.85 + math.sin(t * math.pi) * 0.35;
-        final opacity = t > 0.82 ? (1.0 - (t - 0.82) / 0.18) : 1.0;
+        final scale = 0.88 + math.sin(t * math.pi) * 0.36;
+        final opacity = t > 0.84 ? (1.0 - (t - 0.84) / 0.16) : 1.0;
         return Positioned(
-          left: pos.dx - 13,
-          top: pos.dy - 13,
+          left: pos.dx - 15,
+          top: pos.dy - 15,
           child: Opacity(
             opacity: opacity.clamp(0.0, 1.0),
             child: Transform.scale(
@@ -507,7 +730,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
                 ),
                 child: PokeBallOrb(
                   token: token,
-                  size: 26,
+                  size: 30,
                   enabled: true,
                 ),
               ),
@@ -524,33 +747,33 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     required CardDef toCard,
   }) {
     _spawn(
-      duration: const Duration(milliseconds: 580),
+      duration: const Duration(milliseconds: 1150),
       builder: (_, rawT, _) {
         final ringT = Curves.easeOutQuart.transform(rawT);
-        final fade = rawT < 0.72 ? 1.0 : (1.0 - (rawT - 0.72) / 0.28);
-        final radius = 16.0 + ringT * 52.0;
+        final fade = rawT < 0.76 ? 1.0 : (1.0 - (rawT - 0.76) / 0.24);
+        final radius = 18.0 + ringT * 58.0;
         return Positioned(
-          left: origin.dx - 70,
-          top: origin.dy - 70,
-          width: 140,
-          height: 140,
+          left: origin.dx - 76,
+          top: origin.dy - 76,
+          width: 152,
+          height: 152,
           child: Opacity(
             opacity: fade.clamp(0.0, 1.0),
             child: Stack(
               alignment: Alignment.center,
               children: [
                 CustomPaint(
-                  size: const Size(140, 140),
+                  size: const Size(152, 152),
                   painter: _EvoBurstPainter(progress: ringT, radius: radius),
                 ),
                 AnimatedOpacity(
-                  opacity: rawT < 0.45 ? 1.0 : 0.0,
+                  opacity: rawT < 0.44 ? 1.0 : 0.0,
                   duration: Duration.zero,
                   child: PokemonSprite(
                     dexId: fromCard.dexId,
                     nameZh: fromCard.nameZh,
                     accentColor: fromCard.bonus,
-                    size: 36,
+                    size: 40,
                   ),
                 ),
                 Transform.scale(
@@ -562,7 +785,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
                     dexId: toCard.dexId,
                     nameZh: toCard.nameZh,
                     accentColor: toCard.bonus,
-                    size: 46,
+                    size: 52,
                   ),
                 ),
               ],
@@ -579,19 +802,19 @@ class _TableFxOverlayState extends State<TableFxOverlay>
     required Color color,
   }) {
     _spawn(
-      duration: const Duration(milliseconds: 760),
+      duration: const Duration(milliseconds: 1300),
       builder: (_, rawT, size) {
-        final rise = Curves.easeOutCubic.transform(rawT) * 38.0;
-        final opacity = rawT < 0.15
-            ? rawT / 0.15
-            : rawT > 0.70
-                ? (1.0 - (rawT - 0.70) / 0.30)
+        final rise = Curves.easeOutCubic.transform(rawT) * 44.0;
+        final opacity = rawT < 0.14
+            ? rawT / 0.14
+            : rawT > 0.76
+                ? (1.0 - (rawT - 0.76) / 0.24)
                 : 1.0;
-        final left = (origin.dx - 54).clamp(8.0, size.width - 116.0);
+        final left = (origin.dx - 60).clamp(8.0, size.width - 128.0);
         return Positioned(
           left: left,
           top: (origin.dy - rise).clamp(24.0, size.height - 48.0),
-          width: 108,
+          width: 120,
           child: Opacity(
             opacity: opacity.clamp(0.0, 1.0),
             child: Center(
@@ -599,13 +822,18 @@ class _TableFxOverlayState extends State<TableFxOverlay>
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: const Color(0xE60B1120),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: color, width: 1.4),
+                  color: const Color(0xF00B1814),
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(color: color, width: 1.6),
                   boxShadow: [
+                    const BoxShadow(
+                      color: Color(0xAA050C09),
+                      offset: Offset(0, 2.5),
+                      blurRadius: 0,
+                    ),
                     BoxShadow(
-                      color: color.withValues(alpha: 0.55),
-                      blurRadius: 10,
+                      color: color.withValues(alpha: 0.45),
+                      blurRadius: 8,
                     ),
                   ],
                 ),
@@ -627,14 +855,14 @@ class _TableFxOverlayState extends State<TableFxOverlay>
 
   void _spawnFinalRoundBanner(String triggeredByName) {
     _spawn(
-      duration: const Duration(milliseconds: 1450),
+      duration: const Duration(milliseconds: 2200),
       builder: (_, rawT, size) {
-        final slideIn = rawT < 0.18
-            ? Curves.easeOutBack.transform(rawT / 0.18)
-            : rawT > 0.82
-                ? 1.0 - Curves.easeInCubic.transform((rawT - 0.82) / 0.18)
+        final slideIn = rawT < 0.16
+            ? Curves.easeOutBack.transform(rawT / 0.16)
+            : rawT > 0.84
+                ? 1.0 - Curves.easeInCubic.transform((rawT - 0.84) / 0.16)
                 : 1.0;
-        final pulse = 1.0 + 0.04 * math.sin(rawT * math.pi * 6);
+        final pulse = 1.0 + 0.035 * math.sin(rawT * math.pi * 6);
         return Positioned(
           top: size.height * 0.24 - (1.0 - slideIn) * 28,
           left: 24,
@@ -648,14 +876,15 @@ class _TableFxOverlayState extends State<TableFxOverlay>
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
-                    colors: [Color(0xEE991B1B), Color(0xEED97706)],
+                    colors: [Color(0xF2991B1B), Color(0xF2C26D0E)],
                   ),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: AppPalette.gold, width: 1.8),
-                  boxShadow: [
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: AppPalette.gold, width: 2.0),
+                  boxShadow: const [
                     BoxShadow(
-                      color: Colors.deepOrangeAccent.withValues(alpha: 0.6),
-                      blurRadius: 18,
+                      color: Color(0xBB050C09),
+                      offset: Offset(0, 4),
+                      blurRadius: 0,
                     ),
                   ],
                 ),
@@ -667,7 +896,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        '最终轮触发！$triggeredByName 已达 18 分',
+                        '最终轮触发! $triggeredByName 已达 18 分',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -732,85 +961,103 @@ class _MiniFlightCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = card;
     if (c == null) {
-      // Metallic card back for opponents' blind deck reserves (zero info leak!)
+      // Classic Poké-tabletop card back for opponents' blind deck reserves (zero info leak!).
       return Container(
-        width: 64,
-        height: 84,
+        width: 76,
+        height: 102,
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF1E3A8A), Color(0xFF312E81)],
+            colors: [Color(0xFF1F4E8C), Color(0xFF132D58)],
           ),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: glowColor, width: 2),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: glowColor, width: 2.2),
           boxShadow: [
-            BoxShadow(color: glowColor.withValues(alpha: 0.65), blurRadius: 12),
+            const BoxShadow(
+              color: Color(0xAA050C09),
+              offset: Offset(0, 3),
+              blurRadius: 0,
+            ),
+            BoxShadow(color: glowColor.withValues(alpha: 0.55), blurRadius: 12),
           ],
         ),
         alignment: Alignment.center,
-        child: const Icon(Icons.catching_pokemon,
-            color: AppPalette.gold, size: 30),
+        child: const PokeBallOrb(token: PayableToken.red, size: 34),
       );
     }
     final vis = visualOfColor(c.bonus);
     return Container(
-      width: 64,
-      height: 84,
-      padding: const EdgeInsets.all(4),
+      width: 76,
+      height: 102,
       decoration: BoxDecoration(
-        color: AppPalette.cardFace,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: glowColor, width: 2),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [AppPalette.cardFace, vis.cardTint],
+        ),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: glowColor, width: 2.2),
         boxShadow: [
-          BoxShadow(color: glowColor.withValues(alpha: 0.65), blurRadius: 12),
+          const BoxShadow(
+            color: Color(0xAA050C09),
+            offset: Offset(0, 3),
+            blurRadius: 0,
+          ),
+          BoxShadow(color: glowColor.withValues(alpha: 0.55), blurRadius: 12),
         ],
       ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                '${c.points}',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: Column(
+          children: [
+            Container(
+              height: 19,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              color: vis.primary,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    c.points > 0 ? '${c.points}' : '',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                    ),
+                  ),
+                  MiniBallIcon.fromColor(c.bonus, size: 12, withHalo: true),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Center(
+                child: PokemonSprite(
+                  dexId: c.dexId,
+                  nameZh: c.nameZh,
+                  accentColor: c.bonus,
+                  size: 46,
+                ),
+              ),
+            ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+              color: AppPalette.cardFace.withValues(alpha: 0.9),
+              child: Text(
+                c.nameZh,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 11,
+                  fontSize: 9.5,
                   fontWeight: FontWeight.w900,
-                  color: Color(0xFF0F172A),
+                  color: AppPalette.inkDark,
                 ),
               ),
-              Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: vis.primary,
-                ),
-              ),
-            ],
-          ),
-          Expanded(
-            child: Center(
-              child: PokemonSprite(
-                dexId: c.dexId,
-                nameZh: c.nameZh,
-                accentColor: c.bonus,
-                size: 38,
-              ),
             ),
-          ),
-          Text(
-            c.nameZh,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 8.5,
-              fontWeight: FontWeight.w800,
-              color: Color(0xFF1E293B),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -833,9 +1080,10 @@ class _EvoBurstPainter extends CustomPainter {
     canvas.drawCircle(center, radius, ringPaint);
 
     final rayPaint = Paint()
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 2.4
-      ..color = AppPalette.gold.withValues(alpha: (1.0 - progress).clamp(0.0, 1.0));
+      ..strokeCap = StrokeCap.square
+      ..strokeWidth = 2.6
+      ..color =
+          AppPalette.gold.withValues(alpha: (1.0 - progress).clamp(0.0, 1.0));
     for (var i = 0; i < 8; i++) {
       final ang = i * (math.pi / 4.0) + progress * 0.5;
       final r0 = radius * 0.55;
@@ -876,9 +1124,9 @@ class _VictoryConfettiOverlayState extends State<VictoryConfettiOverlay>
       AppPalette.gold,
       AppPalette.cyanEvo,
       AppPalette.emerald,
-      Color(0xFFEF4444),
-      Color(0xFFEC4899),
-      Color(0xFFA855F7),
+      Color(0xFFD9383A),
+      Color(0xFFD65C92),
+      Color(0xFF9E6BFF),
     ];
     _pieces = List.generate(
       34,
@@ -893,7 +1141,7 @@ class _VictoryConfettiOverlayState extends State<VictoryConfettiOverlay>
     );
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2600),
+      duration: const Duration(milliseconds: 2800),
     );
     if (widget.enabled) {
       _ctrl.forward();
@@ -918,7 +1166,8 @@ class _VictoryConfettiOverlayState extends State<VictoryConfettiOverlay>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enabled || (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+    if (!widget.enabled ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
       return const SizedBox.shrink();
     }
     return IgnorePointer(
@@ -972,10 +1221,11 @@ class _ConfettiPainter extends CustomPainter {
       canvas.save();
       canvas.translate(x, y);
       canvas.rotate((t * 4 + p.phase) * math.pi);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset.zero, width: p.size, height: p.size * 0.55),
-          const Radius.circular(1.5),
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset.zero,
+          width: p.size,
+          height: p.size * 0.65,
         ),
         paint,
       );
