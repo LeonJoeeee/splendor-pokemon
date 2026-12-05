@@ -365,23 +365,55 @@ class _GameScreenState extends State<GameScreen> {
                 ),
               ValueListenableBuilder<bool>(
                 valueListenable: TableFxPrefs.animationsEnabled,
-                builder: (_, enabled, _) => SwitchListTile(
-                  secondary: Icon(
-                    enabled
-                        ? Icons.auto_awesome_rounded
-                        : Icons.motion_photos_off_rounded,
-                    color: enabled ? AppPalette.gold : AppPalette.textSecondary,
-                  ),
-                  title: const Text('桌面动画特效'),
-                  subtitle: const Text('飞牌、飞球、对手动作气泡与进化光环'),
-                  value: enabled,
-                  onChanged: (v) {
-                    TableFxPrefs.setEnabled(v);
-                    if (!v) {
-                      _fxGen++;
-                      _fxController.clearAll();
-                    }
-                  },
+                builder: (_, enabled, _) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SwitchListTile(
+                      secondary: Icon(
+                        enabled
+                            ? Icons.auto_awesome_rounded
+                            : Icons.motion_photos_off_rounded,
+                        color:
+                            enabled ? AppPalette.gold : AppPalette.textSecondary,
+                      ),
+                      title: const Text('桌面基础动画'),
+                      subtitle: const Text('飞牌、飞球、对手动作气泡与翻牌入场'),
+                      value: enabled,
+                      onChanged: (v) {
+                        unawaited(TableFxPrefs.setEnabled(v));
+                        if (!v) {
+                          _fxGen++;
+                          _fxController.clearAll();
+                        }
+                      },
+                    ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: TableFxPrefs.fancyEffectsEnabled,
+                      builder: (_, fancyOn, _) => SwitchListTile(
+                        key: const Key('in_game_fancy_fx_switch'),
+                        secondary: Icon(
+                          (enabled && fancyOn)
+                              ? Icons.celebration_rounded
+                              : Icons.blur_off_rounded,
+                          color: (enabled && fancyOn)
+                              ? AppPalette.cyanEvo
+                              : AppPalette.textSecondary,
+                        ),
+                        title: const Text('复杂演出特效'),
+                        subtitle: const Text('经典收服摇球、GBA 进化剧场与胜利礼花'),
+                        value: enabled && fancyOn,
+                        onChanged: enabled
+                            ? (v) {
+                                unawaited(TableFxPrefs.setFancyEnabled(v));
+                                if (!v) {
+                                  _fxGen++;
+                                  _fxController.clearAll();
+                                }
+                              }
+                            : null,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               if (c.canControlAiPace)
@@ -609,13 +641,20 @@ class _GameScreenState extends State<GameScreen> {
 
                       // Victory & tiebreak summary modal overlay.
                       if (game.isGameOver)
-                        _VictoryOverlay(
-                          game: game,
-                          viewerIndex: c.viewerIndex,
-                          showConfetti: _allowRefillAnim &&
-                              TableFxPrefs.animationsEnabled.value,
-                          onRematch: widget.onRematch,
-                          onExit: widget.onExit,
+                        ValueListenableBuilder<bool>(
+                          valueListenable: TableFxPrefs.animationsEnabled,
+                          builder: (_, animOn, _) =>
+                              ValueListenableBuilder<bool>(
+                            valueListenable: TableFxPrefs.fancyEffectsEnabled,
+                            builder: (_, fancyOn, _) => _VictoryOverlay(
+                              game: game,
+                              viewerIndex: c.viewerIndex,
+                              showConfetti:
+                                  _allowRefillAnim && animOn && fancyOn,
+                              onRematch: widget.onRematch,
+                              onExit: widget.onExit,
+                            ),
+                          ),
                         ),
                     ],
                   );

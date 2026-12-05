@@ -31,7 +31,10 @@ class TableFxPrefs {
   TableFxPrefs._();
 
   static const String _kPrefAnimations = 'pref_table_animations';
+  static const String _kPrefFancyEffects = 'pref_table_fancy_effects';
   static final ValueNotifier<bool> animationsEnabled = ValueNotifier<bool>(true);
+  static final ValueNotifier<bool> fancyEffectsEnabled =
+      ValueNotifier<bool>(true);
   static bool _loaded = false;
 
   static Future<void> load() async {
@@ -40,8 +43,10 @@ class TableFxPrefs {
     try {
       final prefs = await SharedPreferences.getInstance();
       animationsEnabled.value = prefs.getBool(_kPrefAnimations) ?? true;
+      fancyEffectsEnabled.value = prefs.getBool(_kPrefFancyEffects) ?? true;
     } catch (_) {
       animationsEnabled.value = true;
+      fancyEffectsEnabled.value = true;
     }
   }
 
@@ -51,6 +56,19 @@ class TableFxPrefs {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_kPrefAnimations, value);
     } catch (_) {}
+  }
+
+  static Future<void> setFancyEnabled(bool value) async {
+    fancyEffectsEnabled.value = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kPrefFancyEffects, value);
+    } catch (_) {}
+  }
+
+  /// Resets the loaded flag for isolated preference persistence tests.
+  static void resetForTest() {
+    _loaded = false;
   }
 }
 
@@ -460,8 +478,10 @@ class _TableFxOverlayState extends State<TableFxOverlay>
             duration: const Duration(milliseconds: 900),
           );
 
-          // 3. Classic Poké Ball wobble-lock + 3 golden stars painted ABOVE the flying card!
-          if (_isViewer(ev.actorIndex, viewerIndex)) {
+          // 3. Classic Poké Ball wobble-lock + 3 golden stars painted ABOVE the flying card
+          //    (gated by user's Fancy Effects preference so minimalist mode stays sleek!).
+          if (_isViewer(ev.actorIndex, viewerIndex) &&
+              TableFxPrefs.fancyEffectsEnabled.value) {
             final catchBall = isSpecial ||
                     ev.paidTokens.contains(PayableToken.master)
                 ? PayableToken.master
@@ -616,7 +636,9 @@ class _TableFxOverlayState extends State<TableFxOverlay>
                   box, ev.boardSlot!.anchorId, const Offset(0.5, 0.40), size)
               : _playerReserveCenter(box, ev.actorIndex, viewerIndex, size);
           final dest = _playerCenter(box, ev.actorIndex, viewerIndex, size);
-          if (_isViewer(ev.actorIndex, viewerIndex)) {
+          final showTheater = _isViewer(ev.actorIndex, viewerIndex) &&
+              TableFxPrefs.fancyEffectsEnabled.value;
+          if (showTheater) {
             _spawnClassicEvolutionTheater(
               fromCard: ev.fromCard,
               toCard: ev.toCard,
@@ -636,7 +658,7 @@ class _TableFxOverlayState extends State<TableFxOverlay>
             glowColor: AppPalette.cyanEvo,
             duration: const Duration(milliseconds: 960),
           );
-          if (!_isViewer(ev.actorIndex, viewerIndex)) {
+          if (!showTheater) {
             _spawnPopup(
               origin: Offset(
                 origin.dx,
