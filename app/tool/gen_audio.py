@@ -402,14 +402,89 @@ def build_bgm_table() -> np.ndarray:
     return buf * 0.58
 
 
+def add_piano_note(
+    buf: np.ndarray,
+    sr: int,
+    start_sec: float,
+    dur_sec: float,
+    midi: float,
+    amp: float,
+) -> None:
+    """Crisp classical grand-piano tone for the Champion Encounter prelude."""
+    i0 = int(round(start_sec * sr))
+    n = int(round((dur_sec + 0.22) * sr))
+    if n <= 8 or i0 >= buf.size:
+        return
+    i1 = min(buf.size, i0 + n)
+    m = i1 - i0
+    t = np.arange(m, dtype=np.float64) / sr
+    hz = midi_to_hz(midi)
+    # Struck-string harmonic decay (higher partials decay faster like a real grand piano)
+    sig = (
+        1.00 * np.sin(2.0 * math.pi * hz * t) * np.exp(-t * 3.2)
+        + 0.42 * np.sin(2.0 * math.pi * (2.0 * hz) * t) * np.exp(-t * 5.8)
+        + 0.20 * np.sin(2.0 * math.pi * (3.0 * hz) * t) * np.exp(-t * 9.0)
+        + 0.11 * np.sin(2.0 * math.pi * (4.0 * hz) * t) * np.exp(-t * 14.0)
+        + 0.06 * np.sin(2.0 * math.pi * (5.0 * hz) * t) * np.exp(-t * 20.0)
+    )
+    attack = min(m, max(1, int(sr * 0.004)))
+    env = np.ones(m, dtype=np.float64)
+    env[:attack] = np.linspace(0.0, 1.0, attack, endpoint=False)
+    rel = min(m, max(1, int(sr * 0.045)))
+    env[-rel:] *= np.linspace(1.0, 0.0, rel)
+    buf[i0:i1] += sig * env * amp
+
+
 def build_bgm_final_round() -> np.ndarray:
-    """High-octane 8-bit Gym Leader / Champion Final Clash (E minor, 164 BPM, 16 bars = ~23.4s)."""
-    bpm = 164.0
-    e = 60.0 / bpm / 2.0
-    total_e = 128
+    """Dramatic Classical Piano Encounter Prelude -> High-Octane 8-Bit Champion Battle (~29s).
+
+    Triggered dynamically once any trainer crosses >10 VP (second-half climax & final round):
+      - Intro (4 bars, ~5.7s): Brooding classical solo piano minor 16th-note arpeggio prelude
+        with ominous low piano octaves building suspense before the clash.
+      - Main (16 bars, ~22.9s, 168 BPM): Blazing 4-channel 8-bit Champion Battle duel.
+    """
+    bpm = 168.0
+    e = 60.0 / bpm / 2.0  # eighth note (~0.1786s)
+    s16 = e / 2.0  # sixteenth note (~0.0893s)
+    intro_e = 32  # 4 bars of piano encounter prelude
+    main_e = 128  # 16 bars of fierce 8-bit battle
+    total_e = intro_e + main_e
     buf = np.zeros(int(round(total_e * e * SR_BGM)), dtype=np.float64)
     rng = np.random.default_rng(2026)
 
+    # ---- Part 1: Brooding Classical Grand-Piano Prelude (E minor -> D#dim -> Cmaj7 -> B7) ----
+    # Fast classical 16th-note piano cascade (original composition evoking Champion encounter tension)
+    prelude_arps = [
+        # Bar 1 (Em9): intense rolling cascade
+        [64, 71, 74, 76, 79, 76, 74, 71, 64, 71, 76, 79, 83, 79, 76, 71],
+        # Bar 2 (C#dim / Em/C# -> Am6 tension): chromatic suspense
+        [63, 69, 72, 76, 79, 76, 72, 69, 64, 72, 76, 81, 84, 81, 76, 72],
+        # Bar 3 (Cmaj7 -> Am9): dramatic swell
+        [60, 67, 71, 76, 79, 76, 71, 67, 57, 64, 69, 72, 76, 79, 81, 84],
+        # Bar 4 (B7b9 dominant climb into battle explosion!)
+        [59, 66, 69, 71, 75, 78, 81, 83, 81, 78, 75, 78, 83, 86, 87, 91],
+    ]
+    prelude_bass = [
+        (0, 40), (8, 40), (16, 45), (24, 48), (32, 36), (40, 45), (48, 35), (56, 47),
+    ]
+    for bar_idx, notes16 in enumerate(prelude_arps):
+        for step16, midi in enumerate(notes16):
+            pos_sec = (bar_idx * 16 + step16) * s16
+            # Accent downbeats & crest notes
+            a = 0.25 if (step16 % 4 == 0) else 0.19
+            if bar_idx == 3 and step16 >= 10:
+                a += 0.06  # crescendo into the drop!
+            add_piano_note(buf, SR_BGM, pos_sec, s16 * 1.4, midi, a)
+    for step16, bm in prelude_bass:
+        pos_sec = step16 * s16
+        add_piano_note(buf, SR_BGM, pos_sec, s16 * 6.5, bm, 0.28)
+        add_piano_note(buf, SR_BGM, pos_sec, s16 * 6.5, bm + 12, 0.16)
+    # Dramatic drum-roll pickup on the final beat of the piano prelude!
+    for k_i in range(4):
+        add_gb_drum(buf, SR_BGM, (intro_e - 2.0 + k_i * 0.5) * e, "snare", 0.16 + k_i * 0.04, rng)
+
+    # ---- Part 2: Blazing 16-Bar 8-Bit Champion Battle ----
+    t0 = intro_e * e
     # Intense minor battle progression: Em -> C -> D -> B7 | Em -> G -> Am -> B7 (x2 with climb)
     chords = [
         [64, 67, 71], [60, 64, 67], [62, 66, 69], [59, 63, 66],
@@ -446,16 +521,20 @@ def build_bgm_final_round() -> np.ndarray:
     ]
 
     for pos, dur, midi in lead:
-        add_gb_note(buf, SR_BGM, pos * e, dur * e * 0.86, midi, 0.23, channel="pulse50", sustain=0.52, vibrato=(dur >= 2.0))
+        add_gb_note(buf, SR_BGM, t0 + pos * e, dur * e * 0.86, midi, 0.23, channel="pulse50", sustain=0.52, vibrato=(dur >= 2.0))
 
     for bar in range(16):
-        t_bar = bar * 8 * e
+        t_bar = t0 + bar * 8 * e
         ch = chords[bar]
         br = basses[bar]
         # Galloping 8-bit boss bassline!
         for step_i in range(8):
             bn = br if (step_i % 2 == 0) else br + 12
             add_gb_note(buf, SR_BGM, t_bar + step_i * e, e * 0.72, bn, 0.24, channel="wave")
+        # Layer dramatic piano hits on bars 0, 4, 8, 12 to unify the Encounter motif!
+        if bar % 4 == 0:
+            add_piano_note(buf, SR_BGM, t_bar, e * 2.5, ch[0] + 12, 0.14)
+            add_piano_note(buf, SR_BGM, t_bar, e * 2.5, ch[2] + 12, 0.12)
         add_arp_chord(buf, SR_BGM, t_bar, 8 * e, ch, 0.095, step_sec=e * 0.5, channel="pulse12")
         for step_i in range(8):
             if step_i in (0, 3, 4):
@@ -494,21 +573,63 @@ def build_sfx_assets() -> dict[str, np.ndarray]:
     add_gb_note(b, SR_SFX, 0.08, 0.11, 64, 0.30, channel="wave", slide_from=69)
     assets["sfx_ball_discard.wav"] = b
 
-    # 4. sfx_buy_card: classic 8-bit capture-click chime!
-    b = np.zeros(int(SR_SFX * 0.44))
-    add_gb_note(b, SR_SFX, 0.00, 0.07, 72, 0.34, channel="pulse25")
-    add_gb_note(b, SR_SFX, 0.07, 0.07, 76, 0.36, channel="pulse25")
-    add_gb_note(b, SR_SFX, 0.14, 0.07, 79, 0.38, channel="pulse25")
-    add_gb_note(b, SR_SFX, 0.21, 0.20, 84, 0.42, channel="pulse50", vibrato=True)
-    add_gb_note(b, SR_SFX, 0.21, 0.20, 76, 0.22, channel="pulse12")
+    # 4. sfx_buy_card: classic handheld Pokéball wobble-click -> lock -> "Gotcha!" fanfare (~1.05s)
+    b = np.zeros(int(SR_SFX * 1.08))
+    # Phase A: crisp Pokéball latch click + metallic lock shimmer
+    add_gb_note(b, SR_SFX, 0.00, 0.045, 76, 0.30, channel="pulse12", slide_from=71)
+    add_gb_drum(b, SR_SFX, 0.055, "hat", 0.22, rng)
+    add_gb_note(b, SR_SFX, 0.075, 0.055, 84, 0.36, channel="pulse25", slide_from=79)
+    add_gb_note(b, SR_SFX, 0.075, 0.055, 91, 0.20, channel="pulse12")
+    # Phase B: joyful 8-bit "Gotcha! / 收服成功" celebratory jingle (G major bounce!)
+    gotcha_lead = [
+        (0.18, 0.085, 79), (0.27, 0.085, 79), (0.36, 0.085, 79),
+        (0.46, 0.140, 83), (0.61, 0.105, 86), (0.72, 0.320, 91),
+    ]
+    gotcha_harm = [
+        (0.18, 0.085, 74), (0.27, 0.085, 74), (0.36, 0.085, 74),
+        (0.46, 0.140, 79), (0.61, 0.105, 83), (0.72, 0.320, 86),
+    ]
+    gotcha_bass = [
+        (0.18, 0.16, 55), (0.36, 0.10, 62), (0.46, 0.14, 59), (0.61, 0.10, 62), (0.72, 0.30, 55),
+    ]
+    for st, d, m in gotcha_lead:
+        add_gb_note(b, SR_SFX, st, d, m, 0.36, channel="pulse25", sustain=0.55, vibrato=(d >= 0.25))
+    for st, d, m in gotcha_harm:
+        add_gb_note(b, SR_SFX, st, d, m, 0.19, channel="pulse12", sustain=0.45)
+    for st, d, m in gotcha_bass:
+        add_gb_note(b, SR_SFX, st, d, m, 0.22, channel="wave")
+    add_gb_drum(b, SR_SFX, 0.18, "snare", 0.18, rng)
+    add_gb_drum(b, SR_SFX, 0.46, "kick", 0.22, rng)
+    add_gb_drum(b, SR_SFX, 0.72, "kick", 0.26, rng)
+    add_arp_chord(b, SR_SFX, 0.72, 0.32, [79, 83, 86, 91], 0.13, step_sec=0.04, channel="pulse12")
     assets["sfx_buy_card.wav"] = b
 
-    # 5. sfx_buy_special: legendary 8-bit fanfare sparkle!
-    b = np.zeros(int(SR_SFX * 0.68))
-    for i, m in enumerate((74, 78, 81, 86, 90, 93)):
-        add_gb_note(b, SR_SFX, i * 0.060, 0.18, m, 0.32, channel="pulse25", vibrato=(i >= 4))
-    add_gb_note(b, SR_SFX, 0.34, 0.32, 98, 0.36, channel="pulse50", vibrato=True)
-    add_gb_note(b, SR_SFX, 0.34, 0.32, 86, 0.22, channel="wave")
+    # 5. sfx_buy_special: Master-Ball sparkle -> heroic Legendary/Rare capture fanfare (~1.42s)
+    b = np.zeros(int(SR_SFX * 1.44))
+    # Shimmering master-lock chime
+    for i, m in enumerate((81, 86, 90, 93)):
+        add_gb_note(b, SR_SFX, i * 0.042, 0.085, m, 0.28, channel="pulse12")
+    # Heroic D-major triumph fanfare
+    leg_lead = [
+        (0.22, 0.09, 74), (0.32, 0.09, 78), (0.42, 0.09, 81),
+        (0.52, 0.18, 86), (0.71, 0.11, 85), (0.83, 0.11, 86), (0.95, 0.44, 93),
+    ]
+    leg_harm = [
+        (0.22, 0.09, 69), (0.32, 0.09, 74), (0.42, 0.09, 78),
+        (0.52, 0.18, 81), (0.71, 0.11, 81), (0.83, 0.11, 81), (0.95, 0.44, 86),
+    ]
+    leg_bass = [
+        (0.22, 0.28, 50), (0.52, 0.18, 57), (0.71, 0.22, 55), (0.95, 0.42, 50),
+    ]
+    for st, d, m in leg_lead:
+        add_gb_note(b, SR_SFX, st, d, m, 0.36, channel="pulse50", sustain=0.58, vibrato=(d >= 0.30))
+    for st, d, m in leg_harm:
+        add_gb_note(b, SR_SFX, st, d, m, 0.20, channel="pulse25", sustain=0.50)
+    for st, d, m in leg_bass:
+        add_gb_note(b, SR_SFX, st, d, m, 0.24, channel="wave")
+    for st, k in ((0.22, "snare"), (0.52, "kick"), (0.71, "snare"), (0.95, "kick")):
+        add_gb_drum(b, SR_SFX, st, k, 0.24, rng)
+    add_arp_chord(b, SR_SFX, 0.95, 0.44, [74, 78, 81, 86, 90, 93], 0.14, step_sec=0.038, channel="pulse12")
     assets["sfx_buy_special.wav"] = b
 
     # 6. sfx_reserve: crisp 8-bit Pokéball lock-in + metallic ping
@@ -518,12 +639,38 @@ def build_sfx_assets() -> dict[str, np.ndarray]:
     add_gb_note(b, SR_SFX, 0.17, 0.13, 81, 0.32, channel="pulse12")
     assets["sfx_reserve.wav"] = b
 
-    # 7. sfx_evolve: unmistakable 8-bit alternating shimmer -> evolution triumph chord!
-    b = np.zeros(int(SR_SFX * 0.78))
-    for i, m in enumerate((72, 74, 72, 76, 74, 79, 76, 81, 79, 84)):
-        add_gb_note(b, SR_SFX, i * 0.044, 0.055, m, 0.30, channel="pulse25", sustain=0.45)
-    for m in (72, 76, 79, 84, 88):
-        add_gb_note(b, SR_SFX, 0.45, 0.31, m, 0.20, channel="pulse50", vibrato=True)
+    # 7. sfx_evolve: classic handheld accelerating evolution buildup -> flash -> triumphant fanfare (~1.95s)
+    b = np.zeros(int(SR_SFX * 1.98))
+    # Stage 1 (0.00-1.02s): Iconic accelerating alternating 2-tone Game Boy evolution pulse stepping upward
+    evo_pulses = [
+        # (start, dur, noteA, noteB_harmony, bass)
+        (0.00, 0.12, 67, 72, 48), (0.13, 0.12, 72, 76, 48),
+        (0.26, 0.10, 69, 74, 50), (0.37, 0.10, 74, 77, 50),
+        (0.48, 0.085, 71, 76, 52), (0.57, 0.085, 76, 79, 52),
+        (0.66, 0.070, 72, 77, 53), (0.735, 0.070, 77, 81, 53),
+        (0.81, 0.055, 74, 79, 55), (0.87, 0.055, 79, 83, 55),
+        (0.93, 0.048, 76, 81, 55), (0.98, 0.048, 83, 86, 55),
+    ]
+    for st, d, na, nb, bs in evo_pulses:
+        add_gb_note(b, SR_SFX, st, d * 0.90, na, 0.30, channel="pulse25", sustain=0.52)
+        add_gb_note(b, SR_SFX, st, d * 0.85, nb, 0.16, channel="pulse12", sustain=0.40)
+        add_gb_note(b, SR_SFX, st, d * 0.85, bs, 0.20, channel="wave")
+    # Stage 2 (1.05-1.16s): Crisp bright white-flash whoosh + chime burst
+    add_gb_drum(b, SR_SFX, 1.05, "snare", 0.26, rng)
+    add_arp_chord(b, SR_SFX, 1.05, 0.13, [79, 83, 86, 91, 96], 0.20, step_sec=0.025, channel="pulse12")
+    # Stage 3 (1.20-1.94s): Joyful "Congratulations! Evolved!" classic RPG fanfare in C major
+    evo_fanfare = [
+        (1.20, 0.09, 72), (1.30, 0.09, 76), (1.40, 0.09, 79),
+        (1.50, 0.42, 84),
+    ]
+    for st, d, m in evo_fanfare:
+        add_gb_note(b, SR_SFX, st, d, m, 0.38, channel="pulse50", sustain=0.60, vibrato=(d >= 0.3))
+        add_gb_note(b, SR_SFX, st, d, m - 12, 0.22, channel="wave")
+    add_gb_note(b, SR_SFX, 1.50, 0.42, 88, 0.22, channel="pulse25", vibrato=True)
+    add_gb_note(b, SR_SFX, 1.50, 0.42, 79, 0.18, channel="pulse12")
+    add_arp_chord(b, SR_SFX, 1.50, 0.42, [72, 76, 79, 84, 88, 91], 0.13, step_sec=0.036, channel="pulse12")
+    add_gb_drum(b, SR_SFX, 1.20, "snare", 0.22, rng)
+    add_gb_drum(b, SR_SFX, 1.50, "kick", 0.28, rng)
     assets["sfx_evolve.wav"] = b
 
     # 8. sfx_my_turn: clean 2-note 8-bit "Your Turn!" ping

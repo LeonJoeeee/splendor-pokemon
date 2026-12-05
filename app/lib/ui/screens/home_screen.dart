@@ -15,6 +15,7 @@ import '../animations/table_fx_overlay.dart';
 import '../layout_metrics.dart';
 import '../theme.dart';
 import '../widgets/player_drawers.dart';
+import '../widgets/custom_audio_sheet.dart';
 import '../widgets/pokeball_widget.dart';
 import 'game_screen.dart';
 import 'remote_room_flow.dart';
@@ -312,95 +313,39 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 ValueListenableBuilder<Map<BgmTrack, String>>(
                   valueListenable: GameAudioManager.instance.customBgmNames,
-                  builder: (_, customNames, _) => ExpansionTile(
-                    tilePadding: EdgeInsets.zero,
-                    title: const Text(
-                      '自定义背景音乐（导入本地 MP3/OGG）',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: AppPalette.gold,
-                      ),
-                    ),
-                    subtitle: Text(
-                      customNames.isEmpty
-                          ? '可导入手机/平板本地的经典宝可梦 8-bit 曲目'
-                          : '已自定义 ${customNames.length} 首音轨（随时可恢复默认）',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppPalette.textSecondary,
-                      ),
-                    ),
-                    children: [
-                      for (final track in const [
-                        BgmTrack.lobby,
-                        BgmTrack.table,
-                        BgmTrack.finalRound,
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      track.labelZh,
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                    Text(
-                                      customNames[track] ?? '内置 8-bit 原创配乐',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: AppPalette.textSecondary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (customNames.containsKey(track))
-                                TextButton(
-                                  onPressed: () => unawaited(
-                                    GameAudioManager.instance
-                                        .clearCustomBgm(track),
-                                  ),
-                                  child: const Text('恢复默认'),
-                                ),
-                              OutlinedButton(
-                                onPressed: () async {
-                                  try {
-                                    final picked = await GameAudioManager
-                                        .instance
-                                        .pickCustomBgm(track);
-                                    if (picked != null && ctx.mounted) {
-                                      ScaffoldMessenger.of(ctx).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            '已将「${track.labelZh}」设为 $picked',
-                                          ),
-                                        ),
-                                      );
-                                    }
-                                  } catch (e) {
-                                    if (ctx.mounted) {
-                                      ScaffoldMessenger.of(ctx).showSnackBar(
-                                        SnackBar(content: Text('导入失败：$e')),
-                                      );
-                                    }
-                                  }
-                                },
-                                child: const Text('选音频'),
-                              ),
-                            ],
+                  builder: (_, customBgms, _) =>
+                      ValueListenableBuilder<Map<SfxCue, String>>(
+                    valueListenable: GameAudioManager.instance.customSfxNames,
+                    builder: (_, customSfx, _) {
+                      final totalCustom = customBgms.length + customSfx.length;
+                      return ListTile(
+                        key: const Key('open_custom_audio_btn'),
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(
+                          Icons.library_music_rounded,
+                          color: AppPalette.gold,
+                        ),
+                        title: const Text(
+                          '自定义背景音乐与经典音效',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: AppPalette.gold,
                           ),
                         ),
-                    ],
+                        subtitle: Text(
+                          totalCustom == 0
+                              ? '可导入《目标是宝可梦大师》《竹兰战》及进化/收服音效'
+                              : '已自定义 $totalCustom 项本地音频（点此管理或试听）',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppPalette.textSecondary,
+                          ),
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => showCustomAudioSheet(ctx),
+                      );
+                    },
                   ),
                 ),
                 ValueListenableBuilder<bool>(

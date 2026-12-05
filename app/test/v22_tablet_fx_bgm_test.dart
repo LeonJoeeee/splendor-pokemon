@@ -37,8 +37,19 @@ class _SpyAudioBackend implements AudioBackend {
   int bgmPlayCount = 0;
   bool failDeviceFiles = false;
 
+  String? lastSfxPath;
+  bool lastSfxIsDeviceFile = false;
+  bool lastSfxIsFanfare = false;
+  double bgmVolume = 0.0;
+  int stopFanfareCount = 0;
+  VoidCallback? onFanfareComplete;
+
   @override
   Future<void> configureContext() async {}
+  @override
+  void setOnFanfareComplete(VoidCallback? callback) {
+    onFanfareComplete = callback;
+  }
   @override
   Future<bool> playBgmLoop(
     String path,
@@ -48,12 +59,16 @@ class _SpyAudioBackend implements AudioBackend {
     if (isDeviceFile && failDeviceFiles) return false;
     lastBgmPath = path;
     lastBgmIsDeviceFile = isDeviceFile;
+    bgmVolume = volume;
     bgmPlayCount++;
     return true;
   }
 
   @override
-  Future<void> setBgmVolume(double volume) async {}
+  Future<void> setBgmVolume(double volume) async {
+    bgmVolume = volume;
+  }
+
   @override
   Future<void> pauseBgm() async {}
   @override
@@ -61,7 +76,23 @@ class _SpyAudioBackend implements AudioBackend {
   @override
   Future<void> stopBgm() async {}
   @override
-  Future<void> playSfx(String assetPath, double volume) async {}
+  Future<bool> playSfx(
+    String path,
+    double volume, {
+    bool isDeviceFile = false,
+    bool isFanfare = false,
+  }) async {
+    if (isDeviceFile && failDeviceFiles) return false;
+    lastSfxPath = path;
+    lastSfxIsDeviceFile = isDeviceFile;
+    lastSfxIsFanfare = isFanfare;
+    return true;
+  }
+  @override
+  Future<void> stopFanfare() async {
+    stopFanfareCount++;
+  }
+
   @override
   Future<void> dispose() async {}
 }
@@ -245,16 +276,25 @@ void main() {
       expect(find.byKey(const Key('your_turn_ribbon')), findsOneWidget);
       expect(find.text('▶ 轮到你的回合!'), findsOneWidget);
 
-      // 3. Reserve with Master Ball + Evolve + Buy all finish cleanly with 0 leaked controllers!
+      // 3. Reserve with Master Ball + Evolve Theater + Catch Snap all finish cleanly with 0 leaked controllers!
       final bulba = allCards.firstWhere((c) => c.speciesId == 'BULBASAUR');
       final ivysaur = allCards.firstWhere((c) => c.speciesId == 'IVYSAUR');
       fxCtrl.emit(
         [
-          ReserveCardFx(
+          BuyCardFx(
             actorIndex: 0,
             actorName: '小智',
             card: bulba,
             boardSlot: const BoardSlotRef(PileKey.tier1, 0),
+            refillCard: null,
+            paidTokens: const [PayableToken.red],
+            pointsGained: bulba.points,
+          ),
+          ReserveCardFx(
+            actorIndex: 0,
+            actorName: '小智',
+            card: bulba,
+            boardSlot: const BoardSlotRef(PileKey.tier1, 1),
             blindDeckStage: null,
             refillCard: null,
             gotMasterBall: true,
@@ -272,8 +312,15 @@ void main() {
         viewerIndex: 0,
       );
       await tester.pump(const Duration(milliseconds: 16));
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 220));
       expect(find.text('+1 大师球'), findsOneWidget);
+      expect(find.byKey(const Key('classic_catch_snap')), findsOneWidget);
+      expect(find.byKey(const Key('classic_evo_theater')), findsOneWidget);
+      expect(find.textContaining('什么！？妙蛙种子'), findsOneWidget);
+
+      // Advance past evolution burst climax -> shows evolved congrats dialogue!
+      await tester.pump(const Duration(milliseconds: 1450));
+      expect(find.textContaining('恭喜！妙蛙种子 进化成了 妙蛙草'), findsOneWidget);
 
       await tester.pumpAndSettle();
       expect(fxCtrl.activeCountForTest, 0);
@@ -384,6 +431,251 @@ void main() {
       );
       expect(spy.lastBgmPath, BgmTrack.table.assetPath);
       expect(spy.lastBgmIsDeviceFile, isFalse);
+    });
+
+    test('v2.3.0 switches BGM at >10 VP climax, ducks BGM on Catch/Evolve fanfares, and supports custom SFX fallback', () async {
+      SharedPreferences.setMockInitialValues({});
+      final spy = _SpyAudioBackend();
+      final audio = GameAudioManager.instance;
+      await audio.resetForTest(spy);
+
+      await audio.setBgmTrack(BgmTrack.table);
+      expect(spy.lastBgmPath, BgmTrack.table.assetPath);
+      expect(spy.bgmVolume, closeTo(GameAudioManager.normalBgmVolume, 1e-6));
+
+      var game = SoloGameController.createNewSoloGame(
+        playerCount: 4,
+        playerName: '小智',
+        seed: 99,
+      );
+      final bulba = allCards.firstWhere((c) => c.speciesId == 'BULBASAUR');
+
+      // Exactly 10 VP does NOT cross "> 10 VP" climax threshold yet.
+      final p10 = List<PlayerState>.from(game.players);
+      p10[1] = p10[1].copyWith(points: 10);
+      final game10 = game.copyWith(players: p10);
+      expect(GameAudioManager.isClimaxPhase(game10), isFalse);
+      await audio.playEvents(
+        [
+          BuyCardFx(
+            actorIndex: 1,
+            actorName: '电脑1',
+            card: bulba,
+            boardSlot: null,
+            refillCard: null,
+            paidTokens: const [],
+            pointsGained: bulba.points,
+          ),
+        ],
+        viewerIndex: 0,
+        nextGame: game10,
+      );
+      expect(audio.currentTrack, BgmTrack.table);
+
+      // Fanfare SFX ducks BGM volume cleanly!
+      expect(audio.fanfareDuckActive, isTrue);
+      expect(
+        spy.bgmVolume,
+        closeTo(
+          GameAudioManager.normalBgmVolume * GameAudioManager.fanfareDuckFactor,
+          1e-6,
+        ),
+      );
+
+      // Crossing strictly >10 VP (11 VP) triggers Champion Battle climax switch!
+      final p11 = List<PlayerState>.from(game.players);
+      p11[1] = p11[1].copyWith(points: 11);
+      final game11 = game.copyWith(players: p11);
+      expect(GameAudioManager.isClimaxPhase(game11), isTrue);
+      await audio.playEvents(
+        [
+          BuyCardFx(
+            actorIndex: 1,
+            actorName: '电脑1',
+            card: bulba,
+            boardSlot: null,
+            refillCard: null,
+            paidTokens: const [],
+            pointsGained: bulba.points,
+          ),
+        ],
+        viewerIndex: 0,
+        nextGame: game11,
+      );
+      expect(audio.currentTrack, BgmTrack.finalRound);
+      expect(spy.lastBgmPath, BgmTrack.finalRound.assetPath);
+
+      // Custom local SFX (e.g. classic Evolution BGM / Catch SFX) + corrupt-file fallback
+      final tmpDir = Directory.systemTemp.createTempSync('spkm_sfx_test_');
+      addTearDown(() => tmpDir.deleteSync(recursive: true));
+      final evoMp3 = File('${tmpDir.path}/classic_evolve.mp3')
+        ..writeAsBytesSync(const [0x49, 0x44, 0x33]);
+
+      await audio.setCustomSfxFile(
+        SfxCue.evolve,
+        path: evoMp3.path,
+        displayName: 'classic_evolve.mp3',
+      );
+      await audio.playSfx(SfxCue.evolve);
+      expect(spy.lastSfxPath, evoMp3.path);
+      expect(spy.lastSfxIsDeviceFile, isTrue);
+      expect(spy.lastSfxIsFanfare, isTrue);
+
+      // Corrupt custom SFX falls back automatically to built-in 8-bit WAV!
+      spy.failDeviceFiles = true;
+      await audio.playSfx(SfxCue.evolve);
+      expect(spy.lastSfxPath, SfxCue.evolve.assetPath);
+      expect(spy.lastSfxIsDeviceFile, isFalse);
+      spy.failDeviceFiles = false;
+
+      await audio.clearCustomSfx(SfxCue.evolve);
+      expect(audio.customSfxNames.value.containsKey(SfxCue.evolve), isFalse);
+
+      // Fanfare completion immediately restores BGM volume!
+      await audio.playSfx(SfxCue.evolve);
+      expect(audio.fanfareDuckActive, isTrue);
+      spy.onFanfareComplete?.call();
+      expect(audio.fanfareDuckActive, isFalse);
+      expect(spy.bgmVolume, closeTo(GameAudioManager.normalBgmVolume, 1e-6));
+
+      // Custom Catch SFX (buyCard) also applies to Rare/Legendary captures (buySpecial)!
+      final catchMp3 = File('${tmpDir.path}/classic_gotcha.mp3')
+        ..writeAsBytesSync(const [0x49, 0x44, 0x33]);
+      await audio.setCustomSfxFile(
+        SfxCue.buyCard,
+        path: catchMp3.path,
+        displayName: 'classic_gotcha.mp3',
+      );
+      await audio.playSfx(SfxCue.buySpecial);
+      expect(spy.lastSfxPath, catchMp3.path);
+      expect(spy.lastSfxIsDeviceFile, isTrue);
+
+      // Backgrounding stops active fanfare & restores full BGM volume on resume!
+      final stopsBefore = spy.stopFanfareCount;
+      audio.didChangeAppLifecycleState(AppLifecycleState.paused);
+      expect(spy.stopFanfareCount, greaterThan(stopsBefore));
+      expect(audio.fanfareDuckActive, isFalse);
+      audio.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      expect(spy.bgmVolume, closeTo(GameAudioManager.normalBgmVolume, 1e-6));
+
+      // Disabling SFX stops any playing long fanfare immediately!
+      await audio.playSfx(SfxCue.evolve);
+      final stopsBeforeMute = spy.stopFanfareCount;
+      await audio.setSfxEnabled(false);
+      expect(spy.stopFanfareCount, greaterThan(stopsBeforeMute));
+      expect(audio.fanfareDuckActive, isFalse);
+    });
+
+    testWidgets('v2.3.0 PublicSupplyBank sits cleanly ABOVE BottomTrainerDock on phones & tablets with explicit 手球/折扣 rows', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      var game = SoloGameController.createNewSoloGame(
+        playerCount: 4,
+        playerName: '小智',
+        seed: 23,
+      );
+      final players = List<PlayerState>.from(game.players);
+      players[0] = players[0].copyWith(
+        tokens: const TokenPool(red: 2, blue: 2, black: 1, pink: 1, yellow: 1, master: 1),
+        bonuses: const ColorVector(red: 1, black: 1, pink: 3, yellow: 2),
+        points: 9,
+      );
+      game = game.copyWith(players: players);
+
+      final ctrl = SoloGameController(
+        initialGame: game,
+        difficulty: AiDifficulty.casual,
+        saveRepo: SoloSaveRepository(_MemFileStore()),
+        aiPaceDelay: const Duration(milliseconds: 20),
+      );
+      addTearDown(ctrl.dispose);
+
+      for (final vp in const [
+        Size(360, 640),
+        Size(360, 780),
+        Size(412, 915),
+        Size(1363, 909),
+      ]) {
+        tester.view.physicalSize = vp;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prevOnError = FlutterError.onError;
+        final captured = <String>[];
+        FlutterError.onError = (d) => captured.add(d.toString());
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(),
+              home: GameScreen(controller: ctrl, onExit: () {}),
+            ),
+          );
+          await tester.pump();
+          // Also tap a ball so the draft bar expands and verify zero overflow!
+          ctrl.toggleSupplyBall(BallColor.red);
+          await tester.pump();
+          ctrl.clearDraftTake();
+          await tester.pump();
+        } finally {
+          FlutterError.onError = prevOnError;
+        }
+        expect(captured, isEmpty, reason: 'Overflow at $vp:\n${captured.join("\n")}');
+
+        final bankRect = tester.getRect(find.byKey(const Key('public_supply_bank')));
+        final personalRect = tester.getRect(find.byKey(const Key('personal_trainer_dock')));
+        expect(
+          bankRect.bottom,
+          lessThan(personalRect.top - 100),
+          reason: 'PublicSupplyBank must be separated cleanly ABOVE personal dock at $vp',
+        );
+        expect(find.text('手球'), findsOneWidget);
+        expect(find.text('折扣'), findsOneWidget);
+        expect(find.text('手球 8/10'), findsOneWidget);
+      }
+
+      // Stress-test compact 360x640 phone specifically during `awaitingEvolve` phase!
+      final bulba = allCards.firstWhere((c) => c.speciesId == 'BULBASAUR');
+      final ivysaur = allCards.firstWhere((c) => c.speciesId == 'IVYSAUR');
+      final evoPlayers = List<PlayerState>.from(game.players);
+      evoPlayers[0] = evoPlayers[0].copyWith(
+        purchased: [bulba],
+        bonuses: const ColorVector(pink: 4),
+      );
+      final evoDecks = Map<PileKey, DeckState>.from(game.decks);
+      final t2 = evoDecks[PileKey.tier2]!;
+      final faceUp = List<CardDef?>.from(t2.faceUp);
+      faceUp[0] = ivysaur;
+      evoDecks[PileKey.tier2] = t2.copyWith(faceUp: faceUp);
+      final evoGame = game.copyWith(
+        players: evoPlayers,
+        decks: evoDecks,
+        awaitingEvolve: true,
+      );
+      final evoCtrl = SoloGameController(
+        initialGame: evoGame,
+        difficulty: AiDifficulty.casual,
+        saveRepo: SoloSaveRepository(_MemFileStore()),
+        aiPaceDelay: const Duration(milliseconds: 20),
+      );
+      addTearDown(evoCtrl.dispose);
+
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      final prevOnError = FlutterError.onError;
+      final captured = <String>[];
+      FlutterError.onError = (d) => captured.add(d.toString());
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            home: GameScreen(controller: evoCtrl, onExit: () {}),
+          ),
+        );
+        await tester.pump();
+      } finally {
+        FlutterError.onError = prevOnError;
+      }
+      expect(captured, isEmpty, reason: 'Overflow at 360x640 awaitingEvolve:\n${captured.join("\n")}');
+      expect(find.byKey(const Key('evolve_btn_0')), findsOneWidget);
     });
   });
 }
