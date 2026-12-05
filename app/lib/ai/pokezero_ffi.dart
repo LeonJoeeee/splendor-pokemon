@@ -15,7 +15,7 @@ import 'package:ffi/ffi.dart';
 import '../data/cards.dart';
 import '../engine/engine.dart';
 
-const String kDefaultPokeZeroAsset = 'assets/models/pokezero_uni_v1.fp16.bin';
+const String kDefaultPokeZeroAsset = 'assets/models/pokezero_uni_v2.fp16.bin';
 const int kPublicStateIntCount = 826;
 const int kPublicStateByteSize = kPublicStateIntCount * 4; // 3304 bytes
 

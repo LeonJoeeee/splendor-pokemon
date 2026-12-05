@@ -16,6 +16,13 @@
 #include <memory>
 #include <vector>
 
+#if defined(__AVX2__) && defined(__FMA__)
+#include <immintrin.h>
+#define PZ_HAS_AVX2 1
+#else
+#define PZ_HAS_AVX2 0
+#endif
+
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>
 #define PZ_HAS_NEON 1
@@ -87,6 +94,26 @@ inline float dot_f32(const float* a, const float* b, int n) {
   float sum = vaddvq_f32(acc0);
   for (; i < n; ++i) sum += a[i] * b[i];
   return sum;
+#elif PZ_HAS_AVX2
+  __m256 acc0 = _mm256_setzero_ps();
+  __m256 acc1 = _mm256_setzero_ps();
+  int i = 0;
+  for (; i + 16 <= n; i += 16) {
+    acc0 = _mm256_fmadd_ps(_mm256_loadu_ps(a + i), _mm256_loadu_ps(b + i), acc0);
+    acc1 = _mm256_fmadd_ps(_mm256_loadu_ps(a + i + 8), _mm256_loadu_ps(b + i + 8), acc1);
+  }
+  acc0 = _mm256_add_ps(acc0, acc1);
+  for (; i + 8 <= n; i += 8) {
+    acc0 = _mm256_fmadd_ps(_mm256_loadu_ps(a + i), _mm256_loadu_ps(b + i), acc0);
+  }
+  __m128 hi = _mm256_extractf128_ps(acc0, 1);
+  __m128 lo = _mm256_castps256_ps128(acc0);
+  __m128 s = _mm_add_ps(lo, hi);
+  s = _mm_hadd_ps(s, s);
+  s = _mm_hadd_ps(s, s);
+  float sum = _mm_cvtss_f32(s);
+  for (; i < n; ++i) sum += a[i] * b[i];
+  return sum;
 #else
   float sum = 0.0f;
   for (int i = 0; i < n; ++i) sum += a[i] * b[i];
@@ -98,6 +125,102 @@ inline void linear_vec(const float* x, const float* w, const float* b,
                        float* out, int in_dim, int out_dim) {
   for (int o = 0; o < out_dim; ++o) {
     out[o] = b[o] + dot_f32(x, w + static_cast<size_t>(o) * in_dim, in_dim);
+  }
+}
+
+// Weight-stationary 4-token-tiled linear projection across active tokens.
+// Loads each weight row once for all n_valid tokens (~20x less weight bandwidth on v2).
+inline void linear_batch_valid(const float* x_base, size_t x_stride,
+                               const float* w, const float* b,
+                               float* out_base, size_t out_stride,
+                               const int* valid_indices, int n_valid,
+                               int in_dim, int out_dim) {
+  for (int o = 0; o < out_dim; ++o) {
+    const float* wo = w + static_cast<size_t>(o) * in_dim;
+    const float bo = b[o];
+    int vi = 0;
+#if PZ_HAS_NEON
+    for (; vi + 3 < n_valid; vi += 4) {
+      const float* x0 = x_base + static_cast<size_t>(valid_indices[vi + 0]) * x_stride;
+      const float* x1 = x_base + static_cast<size_t>(valid_indices[vi + 1]) * x_stride;
+      const float* x2 = x_base + static_cast<size_t>(valid_indices[vi + 2]) * x_stride;
+      const float* x3 = x_base + static_cast<size_t>(valid_indices[vi + 3]) * x_stride;
+      float32x4_t a0 = vdupq_n_f32(0.0f);
+      float32x4_t a1 = vdupq_n_f32(0.0f);
+      float32x4_t a2 = vdupq_n_f32(0.0f);
+      float32x4_t a3 = vdupq_n_f32(0.0f);
+      int k = 0;
+      for (; k + 4 <= in_dim; k += 4) {
+        float32x4_t wv = vld1q_f32(wo + k);
+        a0 = vfmaq_f32(a0, vld1q_f32(x0 + k), wv);
+        a1 = vfmaq_f32(a1, vld1q_f32(x1 + k), wv);
+        a2 = vfmaq_f32(a2, vld1q_f32(x2 + k), wv);
+        a3 = vfmaq_f32(a3, vld1q_f32(x3 + k), wv);
+      }
+      float s0 = bo + vaddvq_f32(a0);
+      float s1 = bo + vaddvq_f32(a1);
+      float s2 = bo + vaddvq_f32(a2);
+      float s3 = bo + vaddvq_f32(a3);
+      for (; k < in_dim; ++k) {
+        float wk = wo[k];
+        s0 += x0[k] * wk;
+        s1 += x1[k] * wk;
+        s2 += x2[k] * wk;
+        s3 += x3[k] * wk;
+      }
+      out_base[static_cast<size_t>(valid_indices[vi + 0]) * out_stride + o] = s0;
+      out_base[static_cast<size_t>(valid_indices[vi + 1]) * out_stride + o] = s1;
+      out_base[static_cast<size_t>(valid_indices[vi + 2]) * out_stride + o] = s2;
+      out_base[static_cast<size_t>(valid_indices[vi + 3]) * out_stride + o] = s3;
+    }
+#elif PZ_HAS_AVX2
+    auto hsum = [](__m256 v) -> float {
+      __m128 hi = _mm256_extractf128_ps(v, 1);
+      __m128 lo = _mm256_castps256_ps128(v);
+      __m128 s = _mm_add_ps(lo, hi);
+      s = _mm_hadd_ps(s, s);
+      s = _mm_hadd_ps(s, s);
+      return _mm_cvtss_f32(s);
+    };
+    for (; vi + 3 < n_valid; vi += 4) {
+      const float* x0 = x_base + static_cast<size_t>(valid_indices[vi + 0]) * x_stride;
+      const float* x1 = x_base + static_cast<size_t>(valid_indices[vi + 1]) * x_stride;
+      const float* x2 = x_base + static_cast<size_t>(valid_indices[vi + 2]) * x_stride;
+      const float* x3 = x_base + static_cast<size_t>(valid_indices[vi + 3]) * x_stride;
+      __m256 a0 = _mm256_setzero_ps();
+      __m256 a1 = _mm256_setzero_ps();
+      __m256 a2 = _mm256_setzero_ps();
+      __m256 a3 = _mm256_setzero_ps();
+      int k = 0;
+      for (; k + 8 <= in_dim; k += 8) {
+        __m256 wv = _mm256_loadu_ps(wo + k);
+        a0 = _mm256_fmadd_ps(_mm256_loadu_ps(x0 + k), wv, a0);
+        a1 = _mm256_fmadd_ps(_mm256_loadu_ps(x1 + k), wv, a1);
+        a2 = _mm256_fmadd_ps(_mm256_loadu_ps(x2 + k), wv, a2);
+        a3 = _mm256_fmadd_ps(_mm256_loadu_ps(x3 + k), wv, a3);
+      }
+      float s0 = bo + hsum(a0);
+      float s1 = bo + hsum(a1);
+      float s2 = bo + hsum(a2);
+      float s3 = bo + hsum(a3);
+      for (; k < in_dim; ++k) {
+        float wk = wo[k];
+        s0 += x0[k] * wk;
+        s1 += x1[k] * wk;
+        s2 += x2[k] * wk;
+        s3 += x3[k] * wk;
+      }
+      out_base[static_cast<size_t>(valid_indices[vi + 0]) * out_stride + o] = s0;
+      out_base[static_cast<size_t>(valid_indices[vi + 1]) * out_stride + o] = s1;
+      out_base[static_cast<size_t>(valid_indices[vi + 2]) * out_stride + o] = s2;
+      out_base[static_cast<size_t>(valid_indices[vi + 3]) * out_stride + o] = s3;
+    }
+#endif
+    for (; vi < n_valid; ++vi) {
+      int tok = valid_indices[vi];
+      out_base[static_cast<size_t>(tok) * out_stride + o] =
+          bo + dot_f32(x_base + static_cast<size_t>(tok) * x_stride, wo, in_dim);
+    }
   }
 }
 
@@ -168,7 +291,7 @@ struct PZ02Model {
     std::vector<float> norm_x;   // [27, D]
     std::vector<float> qkv;      // [27, 3*D]
     std::vector<float> attn_out; // [27, D]
-    std::vector<float> ff_hid;   // [d_ff]
+    std::vector<float> ff_hid;   // [27, d_ff]
     std::vector<float> proj_tmp; // [D]
     std::vector<float> pooled;   // [3*D]
     std::vector<float> pair_buf; // [2*D]
@@ -180,7 +303,7 @@ struct PZ02Model {
       norm_x.resize(static_cast<size_t>(kMaxSeqLen) * d);
       qkv.resize(static_cast<size_t>(kMaxSeqLen) * 3 * d);
       attn_out.resize(static_cast<size_t>(kMaxSeqLen) * d);
-      ff_hid.resize(static_cast<size_t>(d_ff_));
+      ff_hid.resize(static_cast<size_t>(kMaxSeqLen) * d_ff_);
       proj_tmp.resize(static_cast<size_t>(d));
       pooled.resize(static_cast<size_t>(3 * d));
       pair_buf.resize(static_cast<size_t>(2 * d));
@@ -341,20 +464,19 @@ struct PZ02Model {
       for (int i = 0; i < D; ++i) dst[i] = gelu_f32(dst[i]);
     }
 
-    // 4 Pre-LN Transformer blocks (iterating strictly over present tokens -> exact & ~30% faster!)
+    // Pre-LN Transformer blocks (iterating strictly over present tokens -> exact & faster!)
     float attn_scores[kMaxSeqLen];
     for (int l = 0; l < n_layers; ++l) {
       const auto& lw = layers[l];
 
-      // LN1 + QKV for valid tokens
+      // LN1 + weight-stationary QKV for valid tokens
       for (int vi = 0; vi < n_valid; ++vi) {
         int tok = valid_indices[vi];
-        const float* x_tok = ws.x.data() + static_cast<size_t>(tok) * D;
-        float* n_tok = ws.norm_x.data() + static_cast<size_t>(tok) * D;
-        float* qkv_tok = ws.qkv.data() + static_cast<size_t>(tok) * 3 * D;
-        layer_norm(x_tok, lw.ln1_w.data(), lw.ln1_b.data(), n_tok, D);
-        linear_vec(n_tok, lw.qkv_w.data(), lw.qkv_b.data(), qkv_tok, D, 3 * D);
+        layer_norm(ws.x.data() + static_cast<size_t>(tok) * D, lw.ln1_w.data(), lw.ln1_b.data(),
+                   ws.norm_x.data() + static_cast<size_t>(tok) * D, D);
       }
+      linear_batch_valid(ws.norm_x.data(), D, lw.qkv_w.data(), lw.qkv_b.data(),
+                         ws.qkv.data(), 3 * D, valid_indices, n_valid, D, 3 * D);
 
       // Multi-head self-attention strictly over valid keys/values
       for (int vi = 0; vi < n_valid; ++vi) {
@@ -392,20 +514,31 @@ struct PZ02Model {
         }
       }
 
-      // Residual 1 + LN2 + FFN + Residual 2 for valid tokens
+      // Weight-stationary Out projection + Residual 1 + LN2
+      linear_batch_valid(ws.attn_out.data(), D, lw.out_w.data(), lw.out_b.data(),
+                         ws.norm_x.data(), D, valid_indices, n_valid, D, D);
       for (int vi = 0; vi < n_valid; ++vi) {
         int tok = valid_indices[vi];
         float* x_tok = ws.x.data() + static_cast<size_t>(tok) * D;
-        const float* a_tok = ws.attn_out.data() + static_cast<size_t>(tok) * D;
-        linear_vec(a_tok, lw.out_w.data(), lw.out_b.data(), ws.proj_tmp.data(), D, D);
-        for (int i = 0; i < D; ++i) x_tok[i] += ws.proj_tmp[i];
-
-        float* n2_tok = ws.norm_x.data() + static_cast<size_t>(tok) * D;
-        layer_norm(x_tok, lw.ln2_w.data(), lw.ln2_b.data(), n2_tok, D);
-        linear_vec(n2_tok, lw.ff1_w.data(), lw.ff1_b.data(), ws.ff_hid.data(), D, d_ff);
-        for (int i = 0; i < d_ff; ++i) ws.ff_hid[i] = gelu_f32(ws.ff_hid[i]);
-        linear_vec(ws.ff_hid.data(), lw.ff2_w.data(), lw.ff2_b.data(), ws.proj_tmp.data(), d_ff, D);
-        for (int i = 0; i < D; ++i) x_tok[i] += ws.proj_tmp[i];
+        const float* o_tok = ws.norm_x.data() + static_cast<size_t>(tok) * D;
+        for (int i = 0; i < D; ++i) x_tok[i] += o_tok[i];
+        layer_norm(x_tok, lw.ln2_w.data(), lw.ln2_b.data(),
+                   ws.norm_x.data() + static_cast<size_t>(tok) * D, D);
+      }
+      // Weight-stationary FFN1 -> GELU -> FFN2 + Residual 2
+      linear_batch_valid(ws.norm_x.data(), D, lw.ff1_w.data(), lw.ff1_b.data(),
+                         ws.ff_hid.data(), d_ff, valid_indices, n_valid, D, d_ff);
+      for (int vi = 0; vi < n_valid; ++vi) {
+        float* fh = ws.ff_hid.data() + static_cast<size_t>(valid_indices[vi]) * d_ff;
+        for (int i = 0; i < d_ff; ++i) fh[i] = gelu_f32(fh[i]);
+      }
+      linear_batch_valid(ws.ff_hid.data(), d_ff, lw.ff2_w.data(), lw.ff2_b.data(),
+                         ws.norm_x.data(), D, valid_indices, n_valid, d_ff, D);
+      for (int vi = 0; vi < n_valid; ++vi) {
+        int tok = valid_indices[vi];
+        float* x_tok = ws.x.data() + static_cast<size_t>(tok) * D;
+        const float* f2_tok = ws.norm_x.data() + static_cast<size_t>(tok) * D;
+        for (int i = 0; i < D; ++i) x_tok[i] += f2_tok[i];
       }
     }
 
@@ -1144,7 +1277,7 @@ PZ_EXPORT int32_t pz_mobile_choose_action(void* handle,
   try {
     if (pub_state->awaiting_discard) {
       int discard_counts[6] = {0, 0, 0, 0, 0, 0};
-      int step_sims = std::max(16, sims / 2);
+      int step_sims = sims;
       bool saved_win = false;
       while (worlds[0].gs.awaiting_discard && !worlds[0].gs.is_game_over) {
         int act_id = pokezero_mobile::run_mobile_search(

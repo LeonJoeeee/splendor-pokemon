@@ -22,7 +22,7 @@
 ```bash
 cd app
 dart run tool/fetch_sprites.dart   # 拉取 55 张宝可梦离线精灵图到 gitignored 的 assets/sprites/
-# 可选：将训练好的 pokezero_uni_v1.fp16.bin 放入 gitignored 的 assets/models/（缺省时冠军档自动降级为大师 ISMC）
+# 可选：将训练好的 pokezero_uni_v2.fp16.bin 放入 gitignored 的 assets/models/（缺省时冠军档自动降级为大师 ISMC）
 flutter analyze && flutter test    # 静态检查 + 5,479 步 TS/Dart 黄金对齐 + UI/联机/AI/FFI 测试
 flutter build apk --release --target-platform android-arm64  # 构建纯净 arm64-v8a 骁龙 8 Release APK
 ```
