@@ -112,8 +112,9 @@ class _SoloSetupScreenState extends State<SoloSetupScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('单机对战设置')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
+      body: RetroFeltBackground(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
         children: [
           const Text(
             '训练家昵称',
@@ -290,10 +291,10 @@ class _SoloSetupScreenState extends State<SoloSetupScreen> {
             onPressed: _submit,
             style: FilledButton.styleFrom(
               backgroundColor: AppPalette.gold,
-              foregroundColor: const Color(0xFF0F172A),
+              foregroundColor: AppPalette.inkDark,
               padding: const EdgeInsets.symmetric(vertical: 15),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(8),
               ),
             ),
             icon: const Icon(Icons.play_arrow_rounded),
@@ -303,6 +304,7 @@ class _SoloSetupScreenState extends State<SoloSetupScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

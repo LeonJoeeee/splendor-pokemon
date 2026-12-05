@@ -4,6 +4,7 @@ import 'dart:async';
 import '../ai/ai.dart';
 import '../data/cards.dart';
 import '../engine/engine.dart';
+import 'ai_pace_prefs.dart';
 import 'game_serialization.dart';
 import 'game_session.dart';
 import 'storage.dart';
@@ -12,7 +13,7 @@ class SoloGameController extends GameSessionController {
   GameState _game;
   final AiDifficulty difficulty;
   final SoloSaveRepository? saveRepo;
-  final Duration aiPaceDelay;
+  final Duration? aiPaceDelay;
   final bool useIsolateAi;
 
   @override
@@ -37,7 +38,7 @@ class SoloGameController extends GameSessionController {
     required this.difficulty,
     this.saveRepo,
     this.hapticsEnabled = true,
-    this.aiPaceDelay = const Duration(milliseconds: 420),
+    this.aiPaceDelay,
     this.useIsolateAi = true,
   }) : _game = initialGame {
     _scheduleAutomatedTurnIfNeeded();
@@ -267,9 +268,17 @@ class SoloGameController extends GameSessionController {
     _isAiThinking = true;
     notifyListeners();
 
-    final delay = (_game.awaitingDiscard || _game.awaitingEvolve)
-        ? Duration(milliseconds: (aiPaceDelay.inMilliseconds * 0.6).round())
-        : aiPaceDelay;
+    final isSubStep = _game.awaitingDiscard || _game.awaitingEvolve;
+    final overrideDelay = aiPaceDelay;
+    final Duration delay;
+    if (overrideDelay != null) {
+      delay = isSubStep
+          ? Duration(milliseconds: (overrideDelay.inMilliseconds * 0.65).round())
+          : overrideDelay;
+    } else {
+      final pace = AiPacePrefs.speed.value;
+      delay = isSubStep ? pace.subStepDelay : pace.turnDelay;
+    }
 
     _aiTimer?.cancel();
     _aiTimer = Timer(delay, () => _runAiStep(gen));

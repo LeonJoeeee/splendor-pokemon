@@ -6,6 +6,7 @@ import 'dart:math';
 import '../ai/ai.dart';
 import '../data/cards.dart';
 import '../engine/engine.dart';
+import '../state/ai_pace_prefs.dart';
 import '../state/game_serialization.dart';
 import '../state/storage.dart';
 import 'compact_codec.dart';
@@ -37,7 +38,7 @@ class RoomHost {
   final String hostClientId;
   final HostCheckpointStore? checkpointStore;
   final Duration disconnectGrace;
-  final Duration aiPaceDelay;
+  final Duration? aiPaceDelay;
   final bool useIsolateAi;
 
   final List<SeatSnapshot> _seats;
@@ -69,7 +70,7 @@ class RoomHost {
     int? hostRtcUid,
     this.checkpointStore,
     this.disconnectGrace = const Duration(seconds: 15),
-    this.aiPaceDelay = const Duration(milliseconds: 500),
+    this.aiPaceDelay,
     this.useIsolateAi = true,
   }) : _seats = List<SeatSnapshot>.generate(maxRoomSeats, (idx) {
           if (idx == 0) {
@@ -102,7 +103,7 @@ class RoomHost {
     required Map<String, Map<String, dynamic>> recentAcks,
     this.checkpointStore,
     this.disconnectGrace = const Duration(seconds: 15),
-    this.aiPaceDelay = const Duration(milliseconds: 500),
+    this.aiPaceDelay,
     this.useIsolateAi = true,
   }) {
     _recentAcks.addAll(recentAcks);
@@ -543,8 +544,19 @@ class RoomHost {
     if (!_shouldAutoActNow()) return;
 
     final gen = ++_autoGen;
+    final isSubStep = _game!.awaitingDiscard || _game!.awaitingEvolve;
+    final overrideDelay = aiPaceDelay;
+    final Duration delay;
+    if (overrideDelay != null) {
+      delay = isSubStep
+          ? Duration(milliseconds: (overrideDelay.inMilliseconds * 0.65).round())
+          : overrideDelay;
+    } else {
+      final pace = AiPacePrefs.speed.value;
+      delay = isSubStep ? pace.subStepDelay : pace.turnDelay;
+    }
     _autoTimer?.cancel();
-    _autoTimer = Timer(aiPaceDelay, () => _runAutoStep(gen));
+    _autoTimer = Timer(delay, () => _runAutoStep(gen));
   }
 
   Future<void> _runAutoStep(int gen) async {
@@ -652,7 +664,7 @@ class RoomHost {
     Map<String, dynamic> j, {
     HostCheckpointStore? checkpointStore,
     Duration disconnectGrace = const Duration(seconds: 15),
-    Duration aiPaceDelay = const Duration(milliseconds: 500),
+    Duration? aiPaceDelay,
     bool useIsolateAi = true,
   }) {
     try {

@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'audio/game_audio.dart';
 import 'net/room_host.dart';
+import 'state/ai_pace_prefs.dart';
 import 'state/storage.dart';
 import 'ui/animations/table_fx_overlay.dart';
 import 'ui/pokezero_loader.dart';
@@ -13,12 +15,17 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    final text = await rootBundle.loadString('assets/fonts/OFL-FusionPixel.txt');
+    yield LicenseEntryWithLineBreaks(<String>['FusionPixel12-zh'], text);
+  });
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
   ]);
   // Non-blocking startup load of native PokeZero neural engine, audio & UI prefs.
   unawaited(PokeZeroFlutterLoader.initFromBundle());
   unawaited(TableFxPrefs.load());
+  unawaited(AiPacePrefs.load());
   unawaited(GameAudioManager.instance.init());
   runApp(const SplendorPokemonApp());
 }

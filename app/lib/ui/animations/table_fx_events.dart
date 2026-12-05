@@ -26,6 +26,7 @@ sealed class TableFxEvent {
 
 class BuyCardFx extends TableFxEvent {
   final int actorIndex;
+  final String actorName;
   final CardDef card;
   final BoardSlotRef? boardSlot; // null when bought from reserved hand
   final CardDef? refillCard;
@@ -34,6 +35,7 @@ class BuyCardFx extends TableFxEvent {
 
   const BuyCardFx({
     required this.actorIndex,
+    this.actorName = '',
     required this.card,
     required this.boardSlot,
     required this.refillCard,
@@ -44,6 +46,7 @@ class BuyCardFx extends TableFxEvent {
 
 class ReserveCardFx extends TableFxEvent {
   final int actorIndex;
+  final String actorName;
   final CardDef? card; // visible board card (or viewer's blind card); null for opp blind
   final BoardSlotRef? boardSlot; // null for blind deck reserve
   final int? blindDeckStage; // 1..3 when reserved blind from deck
@@ -52,6 +55,7 @@ class ReserveCardFx extends TableFxEvent {
 
   const ReserveCardFx({
     required this.actorIndex,
+    this.actorName = '',
     required this.card,
     required this.boardSlot,
     required this.blindDeckStage,
@@ -62,6 +66,7 @@ class ReserveCardFx extends TableFxEvent {
 
 class EvolveCardFx extends TableFxEvent {
   final int actorIndex;
+  final String actorName;
   final CardDef fromCard;
   final CardDef toCard;
   final BoardSlotRef? boardSlot; // null when evolved from reserved
@@ -70,6 +75,7 @@ class EvolveCardFx extends TableFxEvent {
 
   const EvolveCardFx({
     required this.actorIndex,
+    this.actorName = '',
     required this.fromCard,
     required this.toCard,
     required this.boardSlot,
@@ -80,20 +86,24 @@ class EvolveCardFx extends TableFxEvent {
 
 class TakeTokensFx extends TableFxEvent {
   final int actorIndex;
+  final String actorName;
   final List<PayableToken> tokens;
 
   const TakeTokensFx({
     required this.actorIndex,
+    this.actorName = '',
     required this.tokens,
   });
 }
 
 class DiscardTokensFx extends TableFxEvent {
   final int actorIndex;
+  final String actorName;
   final List<PayableToken> tokens;
 
   const DiscardTokensFx({
     required this.actorIndex,
+    this.actorName = '',
     required this.tokens,
   });
 }
@@ -181,6 +191,7 @@ List<TableFxEvent> detectTableTransition(
             slot != null ? next.decks[slot.pile]!.faceUp[slot.slotIndex] : null;
         events.add(EvolveCardFx(
           actorIndex: p,
+          actorName: pp.name,
           fromCard: fromCard,
           toCard: toCard,
           boardSlot: slot,
@@ -214,6 +225,7 @@ List<TableFxEvent> detectTableTransition(
               : null;
           events.add(BuyCardFx(
             actorIndex: p,
+            actorName: pp.name,
             card: bought,
             boardSlot: slot,
             refillCard:
@@ -278,6 +290,7 @@ List<TableFxEvent> detectTableTransition(
             boardSlot == null && viewerIndex != null && p != viewerIndex;
         events.add(ReserveCardFx(
           actorIndex: p,
+          actorName: pp.name,
           card: isOppBlind ? null : (boardCard ?? added),
           boardSlot: boardSlot,
           blindDeckStage: blindStage,
@@ -298,11 +311,19 @@ List<TableFxEvent> detectTableTransition(
       final gained = _tokenDeltaList(np.tokens, pp.tokens);
       final lost = _tokenDeltaList(pp.tokens, np.tokens);
       if (gained.isNotEmpty) {
-        events.add(TakeTokensFx(actorIndex: p, tokens: gained));
+        events.add(TakeTokensFx(
+          actorIndex: p,
+          actorName: pp.name,
+          tokens: gained,
+        ));
         break;
       }
       if (lost.isNotEmpty) {
-        events.add(DiscardTokensFx(actorIndex: p, tokens: lost));
+        events.add(DiscardTokensFx(
+          actorIndex: p,
+          actorName: pp.name,
+          tokens: lost,
+        ));
         break;
       }
     }

@@ -1,4 +1,4 @@
-// Top opponent strip with compact resource indicators & voice/video avatar slots.
+// Top opponent HUD bar in cohesive GBA/Retro trainer plate styling.
 import 'package:material_ui/material_ui.dart';
 
 import '../../engine/engine.dart';
@@ -38,7 +38,7 @@ class OpponentTopBar extends StatelessWidget {
     ];
 
     return SizedBox(
-      height: 76,
+      height: 74,
       child: Row(
         children: [
           Expanded(
@@ -69,7 +69,6 @@ class OpponentTopBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 5),
-          // Compact top-right utility column (voice/camera in online mode + menu).
           Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -135,18 +134,18 @@ class _MiniIconBtn extends StatelessWidget {
       message: tooltip,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(7),
         child: Container(
           width: 32,
           height: 32,
-          decoration: BoxDecoration(
+          decoration: retroPanelDecoration(
             color: active
                 ? activeColor.withValues(alpha: 0.22)
                 : AppPalette.surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: active ? activeColor : AppPalette.borderSubtle,
-            ),
+            borderColor: active ? activeColor : AppPalette.borderSubtle,
+            borderWidth: active ? 1.5 : 1.2,
+            radius: 7,
+            hardShadowOffset: 1.5,
           ),
           child: Icon(
             icon,
@@ -185,32 +184,24 @@ class _OpponentMiniCard extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-        decoration: BoxDecoration(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4.5),
+        decoration: retroPanelDecoration(
           color: isActiveTurn
               ? AppPalette.surfaceElevated
-              : AppPalette.surface.withValues(alpha: 0.85),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: speaking
-                ? AppPalette.emerald
-                : isActiveTurn
-                    ? AppPalette.gold
-                    : AppPalette.borderSubtle,
-            width: (speaking || isActiveTurn) ? 1.8 : 1.0,
-          ),
-          boxShadow: [
-            if (speaking)
-              BoxShadow(
-                color: AppPalette.emerald.withValues(alpha: 0.35),
-                blurRadius: 8,
-              )
-            else if (isActiveTurn)
-              BoxShadow(
-                color: AppPalette.gold.withValues(alpha: 0.25),
-                blurRadius: 6,
-              ),
-          ],
+              : AppPalette.surface.withValues(alpha: 0.90),
+          borderColor: speaking
+              ? AppPalette.emerald
+              : isActiveTurn
+                  ? AppPalette.gold
+                  : AppPalette.borderSubtle,
+          borderWidth: (speaking || isActiveTurn) ? 2.0 : 1.2,
+          radius: 7,
+          glowColor: speaking
+              ? AppPalette.emerald
+              : isActiveTurn
+                  ? AppPalette.gold
+                  : null,
+          hardShadowOffset: 2.0,
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -219,18 +210,18 @@ class _OpponentMiniCard extends StatelessWidget {
               children: [
                 // Avatar or live camera bubble.
                 Container(
-                  width: 30,
-                  height: 30,
+                  width: videoWidget != null ? 28 : 22,
+                  height: videoWidget != null ? 28 : 22,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: AppPalette.bgMid,
+                    color: AppPalette.bgDeep,
                     border: Border.all(
                       color: speaking
                           ? AppPalette.emerald
                           : isActiveTurn
                               ? AppPalette.gold
-                              : Colors.white24,
-                      width: speaking ? 2 : 1.2,
+                              : AppPalette.borderSubtle,
+                      width: (speaking || isActiveTurn) ? 1.8 : 1.2,
                     ),
                   ),
                   child: ClipOval(
@@ -242,7 +233,7 @@ class _OpponentMiniCard extends StatelessWidget {
                                 : disconnected
                                     ? Icons.wifi_off_rounded
                                     : Icons.person_rounded,
-                            size: 16,
+                            size: 13,
                             color: disconnected
                                 ? Colors.redAccent
                                 : isActiveTurn
@@ -252,53 +243,83 @@ class _OpponentMiniCard extends StatelessWidget {
                         ),
                   ),
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 3.5),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        player.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          color: AppPalette.textPrimary,
-                          height: 1.1,
-                        ),
+                      Row(
+                        children: [
+                          if (isActiveTurn)
+                            const Padding(
+                              padding: EdgeInsets.only(right: 2),
+                              child: Text(
+                                '▶',
+                                style: TextStyle(
+                                  fontSize: 8.5,
+                                  color: AppPalette.gold,
+                                  height: 1.0,
+                                ),
+                              ),
+                            ),
+                          Expanded(
+                            child: Text(
+                              player.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: isActiveTurn
+                                    ? AppPalette.gold
+                                    : AppPalette.textPrimary,
+                                height: 1.1,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 1),
-                      Text(
-                        '球${player.tokens.total} 订${player.reserved.length} 进${player.evolved.length}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 8.5,
-                          color: AppPalette.textSecondary,
-                          height: 1.05,
+                      const SizedBox(height: 1.5),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '球${player.tokens.total} 订${player.reserved.length} 进${player.evolved.length}',
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontSize: 8.5,
+                            color: AppPalette.textSecondary,
+                            height: 1.05,
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(width: 2),
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      const EdgeInsets.symmetric(horizontal: 4.5, vertical: 2),
                   decoration: BoxDecoration(
                     color: player.points >= winThreshold - 3
-                        ? AppPalette.gold.withValues(alpha: 0.25)
-                        : AppPalette.bgDeep.withValues(alpha: 0.65),
-                    borderRadius: BorderRadius.circular(7),
+                        ? AppPalette.gold.withValues(alpha: 0.24)
+                        : AppPalette.bgDeep.withValues(alpha: 0.8),
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(
+                      color: player.points >= winThreshold - 3
+                          ? AppPalette.gold
+                          : AppPalette.borderSubtle,
+                      width: 0.8,
+                    ),
                   ),
                   child: Text(
                     '${player.points}',
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w900,
                       color: player.points >= winThreshold - 3
                           ? AppPalette.gold
-                          : Colors.white,
+                          : AppPalette.cardFace,
                       height: 1,
                     ),
                   ),
@@ -342,7 +363,11 @@ class _MiniBonusDot extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: active ? vis.primary : vis.primary.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(3.5),
+        border: Border.all(
+          color: active ? AppPalette.borderPixel : Colors.white12,
+          width: 0.7,
+        ),
       ),
       child: Text(
         '$count',
