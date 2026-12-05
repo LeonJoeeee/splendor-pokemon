@@ -567,41 +567,50 @@ class _GameScreenState extends State<GameScreen> {
           backgroundColor: AppPalette.bgDeep,
           body: RetroFeltBackground(
             child: SafeArea(
-              child: LayoutBuilder(
-                builder: (context, screenBox) {
-                  final screenSize = screenBox.biggest;
-                  final landscapeTablet = isLandscapeTabletLayout(screenSize);
-
-                  return Stack(
-                    children: [
-                      if (landscapeTablet)
-                        _buildLandscapeTabletLayout(
+              child: Stack(
+                children: [
+                  LayoutBuilder(
+                    builder: (context, screenBox) {
+                      final screenSize = screenBox.biggest;
+                      final landscapeTablet =
+                          isLandscapeTabletLayout(screenSize);
+                      if (landscapeTablet) {
+                        return _buildLandscapeTabletLayout(
                           context: context,
                           game: game,
                           viewer: viewer,
                           evoTargets: evoTargets,
                           evoProgress: evoProgress,
                           canReserve: canReserve,
-                        )
-                      else
-                        _buildPhonePortraitLayout(
-                          context: context,
-                          game: game,
-                          viewer: viewer,
-                          evoTargets: evoTargets,
-                          evoProgress: evoProgress,
-                          canReserve: canReserve,
-                        ),
+                        );
+                      }
+                      return _buildPhonePortraitLayout(
+                        context: context,
+                        game: game,
+                        viewer: viewer,
+                        evoTargets: evoTargets,
+                        evoProgress: evoProgress,
+                        canReserve: canReserve,
+                      );
+                    },
+                  ),
 
-                      // Non-blocking 60fps/144Hz tabletop animation overlay.
-                      TableFxOverlay(
-                        controller: _fxController,
-                        anchors: _anchors,
-                      ),
+                  // Non-blocking 60fps/144Hz tabletop animation overlay — kept
+                  // outside LayoutBuilder so orientation/size transitions never
+                  // remount it or drop active animations.
+                  TableFxOverlay(
+                    controller: _fxController,
+                    anchors: _anchors,
+                  ),
 
-                      // Inline dismissible error banner if a move fails validation.
-                      if (c.errorMessage != null)
-                        Positioned(
+                  // Inline dismissible error banner if a move fails validation.
+                  if (c.errorMessage != null)
+                    Builder(
+                      builder: (context) {
+                        final screenSize = MediaQuery.sizeOf(context);
+                        final landscapeTablet =
+                            isLandscapeTabletLayout(screenSize);
+                        return Positioned(
                           top: landscapeTablet ? 52 : 84,
                           left: landscapeTablet ? screenSize.width * 0.25 : 16,
                           right: landscapeTablet ? screenSize.width * 0.25 : 16,
@@ -639,28 +648,27 @@ class _GameScreenState extends State<GameScreen> {
                               ),
                             ),
                           ),
-                        ),
+                        );
+                      },
+                    ),
 
-                      // Victory & tiebreak summary modal overlay.
-                      if (game.isGameOver)
-                        ValueListenableBuilder<bool>(
-                          valueListenable: TableFxPrefs.animationsEnabled,
-                          builder: (_, animOn, _) =>
-                              ValueListenableBuilder<bool>(
-                            valueListenable: TableFxPrefs.fancyEffectsEnabled,
-                            builder: (_, fancyOn, _) => _VictoryOverlay(
-                              game: game,
-                              viewerIndex: c.viewerIndex,
-                              showConfetti:
-                                  _allowRefillAnim && animOn && fancyOn,
-                              onRematch: widget.onRematch,
-                              onExit: widget.onExit,
-                            ),
-                          ),
+                  // Victory & tiebreak summary modal overlay.
+                  if (game.isGameOver)
+                    ValueListenableBuilder<bool>(
+                      valueListenable: TableFxPrefs.animationsEnabled,
+                      builder: (_, animOn, _) => ValueListenableBuilder<bool>(
+                        valueListenable: TableFxPrefs.fancyEffectsEnabled,
+                        builder: (_, fancyOn, _) => _VictoryOverlay(
+                          game: game,
+                          viewerIndex: c.viewerIndex,
+                          showConfetti:
+                              _allowRefillAnim && animOn && fancyOn,
+                          onRematch: widget.onRematch,
+                          onExit: widget.onExit,
                         ),
-                    ],
-                  );
-                },
+                      ),
+                    ),
+                ],
               ),
             ),
           ),

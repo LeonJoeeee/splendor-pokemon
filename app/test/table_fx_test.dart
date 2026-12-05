@@ -270,5 +270,168 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(overlay.controller.activeCountForTest, equals(0));
     });
+
+    testWidgets(
+        'landscape tablet keeps tabletop FX running at full duration even when OS disableAnimations is true',
+        (tester) async {
+      TableFxPrefs.animationsEnabled.value = true;
+      TableFxPrefs.fancyEffectsEnabled.value = true;
+      addTearDown(() {
+        TableFxPrefs.animationsEnabled.value = true;
+        TableFxPrefs.fancyEffectsEnabled.value = true;
+      });
+
+      tester.view.physicalSize = const Size(1363, 909);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.view.reset);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+
+      final init = SoloGameController.createNewSoloGame(
+        playerCount: 4,
+        playerName: '小智',
+        seed: 2026,
+      );
+      final ctrl = SoloGameController(
+        initialGame: init,
+        difficulty: AiDifficulty.casual,
+        hapticsEnabled: false,
+        useIsolateAi: false,
+        aiPaceDelay: const Duration(milliseconds: 5000),
+      );
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: GameScreen(controller: ctrl, onExit: () {}),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('landscape_tablet_layout')), findsOneWidget);
+
+      final overlay =
+          tester.widget<TableFxOverlay>(find.byType(TableFxOverlay));
+
+      // Take 3 balls -> MUST spawn FX and remain animating past 350ms
+      // (proving both no silent MediaQuery block AND AnimationBehavior.preserve).
+      await tester.tap(find.byKey(const Key('supply_red')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('supply_blue')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('supply_yellow')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('confirm_take_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(overlay.controller.activeCountForTest, greaterThanOrEqualTo(6));
+
+      // 420ms later: ring bursts finished (380ms), balls & popups MUST still be mid-flight!
+      await tester.pump(const Duration(milliseconds: 420));
+      expect(overlay.controller.activeCountForTest, greaterThanOrEqualTo(3));
+      expect(find.text('+1 红'), findsOneWidget);
+
+      // Pump through full completion and verify clean controller retirement (zero leaks/exceptions).
+      await tester.pump(const Duration(milliseconds: 1100));
+      await tester.pump();
+      expect(overlay.controller.activeCountForTest, equals(0));
+      expect(tester.takeException(), isNull);
+
+      // Respect explicit in-app switch when user turns animations off.
+      TableFxPrefs.animationsEnabled.value = false;
+      final gNow = ctrl.game;
+      final nextState = applyAction(
+        gNow,
+        const TakeThreeAction([BallColor.red, BallColor.blue, BallColor.black]),
+      );
+      final jumpCtrl = _JumpVersionController(gNow);
+      addTearDown(jumpCtrl.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: GameScreen(controller: jumpCtrl, onExit: () {}),
+        ),
+      );
+      await tester.pump();
+      jumpCtrl.stepTo(nextState, deltaVersion: 1);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final offOverlay =
+          tester.widget<TableFxOverlay>(find.byType(TableFxOverlay));
+      expect(offOverlay.controller.activeCountForTest, equals(0));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'portrait-to-landscape resize preserves TableFxOverlay attachment & staggered disposal',
+        (tester) async {
+      TableFxPrefs.animationsEnabled.value = true;
+      tester.view.physicalSize = const Size(909, 1363);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final init = SoloGameController.createNewSoloGame(
+        playerCount: 4,
+        playerName: '小智',
+        seed: 777,
+      );
+      final ctrl = SoloGameController(
+        initialGame: init,
+        difficulty: AiDifficulty.casual,
+        hapticsEnabled: false,
+        useIsolateAi: false,
+        aiPaceDelay: const Duration(milliseconds: 5000),
+      );
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: GameScreen(controller: ctrl, onExit: () {}),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('landscape_tablet_layout')), findsNothing);
+
+      final overlayStateBefore =
+          tester.state(find.byType(TableFxOverlay));
+
+      // Trigger FX BEFORE resizing so we prove resizing neither remounts
+      // TableFxOverlay nor drops in-flight effects!
+      await tester.tap(find.byKey(const Key('supply_red')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('supply_blue')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('supply_yellow')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('confirm_take_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+
+      final overlay =
+          tester.widget<TableFxOverlay>(find.byType(TableFxOverlay));
+      expect(overlay.controller.activeCountForTest, greaterThanOrEqualTo(6));
+
+      // Switch to landscape tablet viewport mid-flight!
+      tester.view.physicalSize = const Size(1363, 909);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byKey(const Key('landscape_tablet_layout')), findsOneWidget);
+      expect(
+        identical(overlayStateBefore, tester.state(find.byType(TableFxOverlay))),
+        isTrue,
+      );
+      expect(overlay.controller.activeCountForTest, greaterThanOrEqualTo(6));
+
+      // Step through staggered completion windows (380ms rings -> 920ms balls -> 1320ms popups).
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(overlay.controller.activeCountForTest, equals(0));
+      expect(tester.takeException(), isNull);
+    });
   });
 }
