@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'audio/game_audio.dart';
 import 'net/room_host.dart';
 import 'state/storage.dart';
+import 'ui/animations/table_fx_overlay.dart';
+import 'ui/pokezero_loader.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/theme.dart';
 
@@ -11,6 +16,10 @@ Future<void> main() async {
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
   ]);
+  // Non-blocking startup load of native PokeZero neural engine, audio & UI prefs.
+  unawaited(PokeZeroFlutterLoader.initFromBundle());
+  unawaited(TableFxPrefs.load());
+  unawaited(GameAudioManager.instance.init());
   runApp(const SplendorPokemonApp());
 }
 

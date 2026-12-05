@@ -143,6 +143,7 @@ class MultiplayerRoomController extends GameSessionController {
   bool get canStart => _canStart;
   List<SeatSnapshot> get seats => List.unmodifiable(_seats);
   List<int> get playerSeats => List.unmodifiable(_playerSeats);
+  @override
   int get stateVersion => _version;
   int? get mySeatIndex => _mySeatIdx;
   TransportConnectionState get connectionState => _connState;

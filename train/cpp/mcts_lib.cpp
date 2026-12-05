@@ -33,7 +33,7 @@ namespace {
 
 constexpr float kGumbelCVisit = 50.0f;
 constexpr float kGumbelCScale = 0.1f;
-constexpr float kInternalCPuct = 1.5f;
+constexpr float kInternalCPuct = 0.75f;  // calibrated for win-share q in [0, 1] (equiv to 1.5 on [-1, 1])
 constexpr int kMaxGameRLSteps = 600;
 
 struct SplitMix64 {
@@ -55,26 +55,66 @@ struct SplitMix64 {
   }
 };
 
-inline float terminal_value_for_player(const GameState& gs, int player_idx) {
+// Exact N-player terminal win-share vector in ABSOLUTE seat coordinates [0..N-1].
+// Sole winner gets 1.0, k-way tie splits 1.0 / k; inactive seats (p >= N) stay 0.0.
+inline void terminal_win_shares(const GameState& gs, float out_abs[kMaxSeats]) {
+  for (int i = 0; i < kMaxSeats; ++i) out_abs[i] = 0.0f;
   int ws[kMaxPlayers];
   int nw = game_winners(gs, ws);
-  bool won = false;
+  if (nw <= 0) return;
+  float share = 1.0f / static_cast<float>(nw);
   for (int i = 0; i < nw; ++i) {
-    if (ws[i] == player_idx) won = true;
+    if (ws[i] >= 0 && ws[i] < kMaxSeats) out_abs[ws[i]] = share;
   }
-  if (!won) return -1.0f;
-  return (nw == 1) ? 1.0f : 0.0f;
 }
 
-inline int terminal_wdl_class(const GameState& gs, int player_idx) {
-  int ws[kMaxPlayers];
-  int nw = game_winners(gs, ws);
-  bool won = false;
-  for (int i = 0; i < nw; ++i) {
-    if (ws[i] == player_idx) won = true;
+// Safely rotate relative-seat win probs p_rel[0..N-1] to absolute seats [0..N-1].
+// Strictly loops 0 <= r < num_players after zero-init so inactive slots never overwrite active seats!
+inline void rotate_rel_to_abs(const float p_rel[kMaxSeats], int viewer, int num_players,
+                              float out_abs[kMaxSeats]) {
+  for (int i = 0; i < kMaxSeats; ++i) out_abs[i] = 0.0f;
+  for (int r = 0; r < num_players; ++r) {
+    out_abs[(viewer + r) % num_players] = p_rel[r];
   }
-  if (!won) return 2;          // loss
-  return (nw == 1) ? 0 : 1;    // 0=win, 1=draw
+}
+
+inline void fill_terminal_targets(
+    const GameState& gs,
+    int viewer_idx,
+    float out_win_rel[kMaxSeats],
+    float out_sd_rel[kMaxSeats]) {
+  const int N = static_cast<int>(gs.num_players);
+  float abs_win[kMaxSeats];
+  terminal_win_shares(gs, abs_win);
+  for (int r = 0; r < kMaxSeats; ++r) {
+    out_win_rel[r] = 0.0f;
+    out_sd_rel[r] = 0.0f;
+  }
+  for (int r = 0; r < N; ++r) {
+    int ap = (viewer_idx + r) % N;
+    out_win_rel[r] = abs_win[ap];
+    int max_other = 0;
+    for (int o = 0; o < N; ++o) {
+      if (o != ap && gs.players[o].points > max_other) max_other = gs.players[o].points;
+    }
+    out_sd_rel[r] = static_cast<float>(gs.players[ap].points - max_other) / 18.0f;
+  }
+}
+
+inline int pick_slot_num_players(int slot_idx, int player_mix_mode) {
+  if (player_mix_mode >= 2 && player_mix_mode <= 4) return player_mix_mode;
+  // Default mixed curriculum (mode 0): 25% 2P, 25% 3P, 50% 4P
+  int rem = slot_idx % 4;
+  if (rem == 0) return 2;
+  if (rem == 1) return 3;
+  return 4;
+}
+
+inline bool is_game_stalemate(const GameState& gs) {
+  for (int i = 0; i < gs.num_players; ++i) {
+    if (gs.players[i].points >= kWinThreshold) return false;
+  }
+  return true;
 }
 
 struct TreeNode {
@@ -82,8 +122,8 @@ struct TreeNode {
   uint8_t player = 0;
   bool expanded = false;
   bool is_terminal = false;
-  float terminal_val = 0.0f;
-  float node_v = 0.0f;
+  float terminal_val_abs[kMaxSeats] = {};
+  float node_v_abs[kMaxSeats] = {};
   uint8_t num_children = 0;
   int32_t first_child = -1;  // indices [first_child .. first_child + num_children) in edge array
   int32_t total_visits = 0;
@@ -94,7 +134,7 @@ struct TreeEdge {
   int32_t child_node = -1;
   float prior = 0.0f;
   int32_t visits = 0;
-  float value_sum = 0.0f;  // from parent node's player perspective, in [-1, +1]
+  float win_sum[kMaxSeats] = {};  // accumulated absolute-seat win shares in [0, visits]
 };
 
 struct WorldTree {
@@ -111,7 +151,7 @@ struct WorldTree {
     root.player = root_state.gs.current_player;
     root.is_terminal = root_state.gs.is_game_over;
     if (root.is_terminal) {
-      root.terminal_val = terminal_value_for_player(root_state.gs, root.player);
+      terminal_win_shares(root_state.gs, root.terminal_val_abs);
     }
     nodes.push_back(root);
   }
@@ -122,7 +162,7 @@ struct PathStep {
   int32_t edge_idx;
 };
 
-// Multi-World Gumbel Sequential Halving search state for one decision.
+// Multi-World MaxN Gumbel Sequential Halving (training) / CRN Root-Pooled MaxN-PUCT (eval).
 struct MultiWorldSearch {
   bool active = false;
   bool awaiting_root_eval = false;
@@ -133,6 +173,7 @@ struct MultiWorldSearch {
 
   RLState root_state;
   int root_viewer = 0;
+  int num_players = 2;
   uint8_t root_mask[kNumActions] = {};
   int num_legal = 0;
 
@@ -144,7 +185,7 @@ struct MultiWorldSearch {
   float root_logits[kNumActions] = {};
   float root_priors[kNumActions] = {};
   float root_gumbel[kNumActions] = {};
-  float root_value = 0.0f;
+  float root_v_abs[kMaxSeats] = {};
   float improved_policy[kNumActions] = {};
   int chosen_action = -1;
 
@@ -191,11 +232,12 @@ struct MultiWorldSearch {
     is_full_search = full_flag;
     root_state = rs;
     root_viewer = rs.gs.current_player;
+    num_players = static_cast<int>(rs.gs.num_players);
     num_legal = legal_rl_mask(rs, root_mask);
     chosen_action = -1;
     std::memset(improved_policy, 0, sizeof(improved_policy));
 
-    encode_obs_2p(rs, root_viewer, root_obs_global, root_obs_cards);
+    encode_obs(rs, root_viewer, root_obs_global, root_obs_cards);
 
     if (num_legal == 0) {
       chosen_action = -1;
@@ -246,7 +288,7 @@ struct MultiWorldSearch {
       std::memcpy(out_m, root_mask, sizeof(uint8_t) * kNumActions);
     } else if (awaiting_leaf_eval) {
       const TreeNode& leaf = worlds[pending_world].nodes[pending_leaf_node];
-      encode_obs_2p(leaf.state, leaf.player, out_g, out_c);
+      encode_obs(leaf.state, leaf.player, out_g, out_c);
       std::memcpy(out_m, pending_leaf_mask, sizeof(uint8_t) * kNumActions);
     }
   }
@@ -277,10 +319,10 @@ struct MultiWorldSearch {
   }
 
   void expand_node(WorldTree& wt, int32_t node_idx, const uint8_t mask[kNumActions],
-                   const float probs[kNumActions], float value, bool is_root, int world_idx) {
+                   const float probs[kNumActions], const float v_abs[kMaxSeats], bool is_root, int world_idx) {
     TreeNode& n = wt.nodes[node_idx];
     n.expanded = true;
-    n.node_v = value;
+    std::memcpy(n.node_v_abs, v_abs, sizeof(n.node_v_abs));
     n.first_child = static_cast<int32_t>(wt.edges.size());
     uint8_t cnt = 0;
     for (int a = 0; a < kNumActions; ++a) {
@@ -296,13 +338,14 @@ struct MultiWorldSearch {
     n.num_children = cnt;
   }
 
-  void backup_path(WorldTree& wt, const std::vector<PathStep>& path, int leaf_player, float leaf_val) {
+  void backup_path(WorldTree& wt, const std::vector<PathStep>& path, const float val_abs[kMaxSeats]) {
     for (int i = static_cast<int>(path.size()) - 1; i >= 0; --i) {
       TreeNode& parent = wt.nodes[path[i].node_idx];
       TreeEdge& edge = wt.edges[path[i].edge_idx];
-      float v_for_parent = (parent.player == leaf_player) ? leaf_val : -leaf_val;
       edge.visits += 1;
-      edge.value_sum += v_for_parent;
+      for (int p = 0; p < num_players; ++p) {
+        edge.win_sum[p] += val_abs[p];
+      }
       parent.total_visits += 1;
     }
   }
@@ -314,21 +357,23 @@ struct MultiWorldSearch {
       int32_t eidx = root_edge_map[w][a];
       if (eidx >= 0) {
         tot_n += worlds[w].edges[eidx].visits;
-        tot_w += worlds[w].edges[eidx].value_sum;
+        tot_w += worlds[w].edges[eidx].win_sum[root_viewer];
       }
     }
     out_visits = tot_n;
     if (tot_n > 0) {
-      float q = tot_w / static_cast<float>(tot_n);  // in [-1, 1]
-      out_q01 = 0.5f * (q + 1.0f);
+      out_q01 = tot_w / static_cast<float>(tot_n);  // already in [0, 1]
     } else {
-      out_q01 = 0.5f * (root_value + 1.0f);
+      out_q01 = root_v_abs[root_viewer];
     }
   }
 
   float sigma_transform(float q01, int32_t max_visits) const {
     float avg_max_n = static_cast<float>(max_visits) / static_cast<float>(std::max(1, num_worlds));
-    return (kGumbelCVisit + avg_max_n) * kGumbelCScale * q01;
+    // Scale Q spread by N / 2 so 3P (1.5x) and 4P (2.0x) preserve 2P-equivalent Gumbel policy
+    // improvement signal against fixed-variance Gumbel noise (exact 1.0x identity for 2P).
+    float np_inv_scale = static_cast<float>(num_players) * 0.5f;
+    return (kGumbelCVisit + avg_max_n) * kGumbelCScale * np_inv_scale * q01;
   }
 
   void setup_phase() {
@@ -411,7 +456,7 @@ struct MultiWorldSearch {
       return;
     }
 
-    float root_v01 = 0.5f * (root_value + 1.0f);
+    float root_v01 = root_v_abs[root_viewer];
     float v_mix = root_v01;
     if (sum_n > 0 && sum_pi_visited > 1e-8f) {
       v_mix = (root_v01 + (static_cast<float>(sum_n) / sum_pi_visited) * sum_pi_q) /
@@ -469,21 +514,24 @@ struct MultiWorldSearch {
             int32_t eidx = root_edge_map[wi][a];
             if (eidx >= 0) {
               na += worlds[wi].edges[eidx].visits;
-              wa += worlds[wi].edges[eidx].value_sum;
+              wa += worlds[wi].edges[eidx].win_sum[root_viewer];
             }
           }
           vis[a] = na;
           if (na > 0) {
-            q_val[a] = wa / static_cast<float>(na);  // in [-1, +1]
+            q_val[a] = wa / static_cast<float>(na);  // in [0, 1]
             visited_prior += root_priors[a];
           }
         }
-        float fpu_root = root_value - 0.15f * std::sqrt(visited_prior);
+        // Scale PUCT exploration & FPU reduction by 2 / N to match N-player win-share Q spread
+        // (1.0x for 2P, 0.667x for 3P, 0.50x for 4P).
+        float np_scale = 2.0f / static_cast<float>(num_players);
+        float fpu_root = root_v_abs[root_viewer] - (0.10f * np_scale) * std::sqrt(visited_prior);
         float best_sc = -std::numeric_limits<float>::infinity();
         for (int a = 0; a < kNumActions; ++a) {
           if (!root_mask[a]) continue;
           float q = (vis[a] > 0) ? q_val[a] : fpu_root;
-          float u = kInternalCPuct * root_priors[a] * sqrt_tot / (1.0f + static_cast<float>(vis[a]));
+          float u = (kInternalCPuct * np_scale) * root_priors[a] * sqrt_tot / (1.0f + static_cast<float>(vis[a]));
           float sc = q + u;
           if (sc > best_sc) {
             best_sc = sc;
@@ -555,14 +603,14 @@ struct MultiWorldSearch {
         child.player = next_rs.gs.current_player;
         child.is_terminal = next_rs.gs.is_game_over;
         if (child.is_terminal) {
-          child.terminal_val = terminal_value_for_player(next_rs.gs, child.player);
+          terminal_win_shares(next_rs.gs, child.terminal_val_abs);
         }
         cur_node = static_cast<int32_t>(wt.nodes.size());
         wt.nodes.push_back(child);
         wt.edges[root_eidx].child_node = cur_node;
       }
 
-      // Traverse inside tree using PUCT until unexpanded leaf or terminal node
+      // Traverse inside tree using MaxN PUCT until unexpanded leaf or terminal node
       int depth = 1;
       while (!wt.nodes[cur_node].is_terminal && wt.nodes[cur_node].expanded && depth < 64) {
         const TreeNode& n = wt.nodes[cur_node];
@@ -570,10 +618,13 @@ struct MultiWorldSearch {
           // Rare stalemate pass inside simulation
           RLState passed = n.state;
           apply_rl_pass_in_place(passed);
-          float tv = passed.gs.is_game_over
-                         ? terminal_value_for_player(passed.gs, n.player)
-                         : n.node_v;
-          backup_path(wt, pending_path, n.player, tv);
+          float tv[kMaxSeats];
+          if (passed.gs.is_game_over) {
+            terminal_win_shares(passed.gs, tv);
+          } else {
+            std::memcpy(tv, n.node_v_abs, sizeof(tv));
+          }
+          backup_path(wt, pending_path, tv);
           cur_node = -1;
           break;
         }
@@ -582,15 +633,16 @@ struct MultiWorldSearch {
           const TreeEdge& e = wt.edges[n.first_child + i];
           if (e.visits > 0) visited_prior += e.prior;
         }
-        float fpu = n.node_v - 0.20f * std::sqrt(visited_prior);
+        float np_scale_i = 2.0f / static_cast<float>(num_players);
+        float fpu = n.node_v_abs[n.player] - (0.15f * np_scale_i) * std::sqrt(visited_prior);
         float sqrt_n = std::sqrt(static_cast<float>(std::max(1, n.total_visits)));
         int32_t best_e = n.first_child;
         float best_score = -std::numeric_limits<float>::infinity();
         for (int i = 0; i < n.num_children; ++i) {
           int32_t eidx = n.first_child + i;
           const TreeEdge& e = wt.edges[eidx];
-          float q = (e.visits > 0) ? (e.value_sum / static_cast<float>(e.visits)) : fpu;
-          float u = kInternalCPuct * e.prior * sqrt_n / (1.0f + static_cast<float>(e.visits));
+          float q = (e.visits > 0) ? (e.win_sum[n.player] / static_cast<float>(e.visits)) : fpu;
+          float u = (kInternalCPuct * np_scale_i) * e.prior * sqrt_n / (1.0f + static_cast<float>(e.visits));
           float sc = q + u;
           if (sc > best_score) {
             best_score = sc;
@@ -606,7 +658,7 @@ struct MultiWorldSearch {
           child.player = next_rs.gs.current_player;
           child.is_terminal = next_rs.gs.is_game_over;
           if (child.is_terminal) {
-            child.terminal_val = terminal_value_for_player(next_rs.gs, child.player);
+            terminal_win_shares(next_rs.gs, child.terminal_val_abs);
           }
           next_node = static_cast<int32_t>(wt.nodes.size());
           wt.nodes.push_back(child);
@@ -620,7 +672,7 @@ struct MultiWorldSearch {
 
       TreeNode& leaf = wt.nodes[cur_node];
       if (leaf.is_terminal) {
-        backup_path(wt, pending_path, leaf.player, leaf.terminal_val);
+        backup_path(wt, pending_path, leaf.terminal_val_abs);
         continue;
       }
 
@@ -633,13 +685,15 @@ struct MultiWorldSearch {
         leaf.player = passed.gs.current_player;
         if (passed.gs.is_game_over) {
           leaf.is_terminal = true;
-          leaf.terminal_val = terminal_value_for_player(passed.gs, leaf.player);
-          backup_path(wt, pending_path, leaf.player, leaf.terminal_val);
+          terminal_win_shares(passed.gs, leaf.terminal_val_abs);
+          backup_path(wt, pending_path, leaf.terminal_val_abs);
           continue;
         }
         leaf_legal = legal_rl_mask(leaf.state, pending_leaf_mask);
         if (leaf_legal == 0) {
-          backup_path(wt, pending_path, leaf.player, 0.0f);
+          float eq[kMaxSeats] = {};
+          for (int p = 0; p < num_players; ++p) eq[p] = 1.0f / static_cast<float>(num_players);
+          backup_path(wt, pending_path, eq);
           continue;
         }
       }
@@ -652,10 +706,10 @@ struct MultiWorldSearch {
     }
   }
 
-  void receive_eval(const float raw_logits[kNumActions], float value) {
+  void receive_eval(const float raw_logits[kNumActions], const float rel_win_probs[kMaxSeats]) {
     if (awaiting_root_eval) {
       awaiting_root_eval = false;
-      root_value = value;
+      rotate_rel_to_abs(rel_win_probs, root_viewer, num_players, root_v_abs);
       masked_softmax(raw_logits, root_mask, root_logits, root_priors);
 
       if (total_sims == 0) {
@@ -664,7 +718,7 @@ struct MultiWorldSearch {
       }
 
       for (int w = 0; w < num_worlds; ++w) {
-        expand_node(worlds[w], 0, root_mask, root_priors, value, true, w);
+        expand_node(worlds[w], 0, root_mask, root_priors, root_v_abs, true, w);
       }
 
       // Pick top-m legal actions by g(a) + logits(a)
@@ -693,8 +747,10 @@ struct MultiWorldSearch {
       float centered[kNumActions], probs[kNumActions];
       masked_softmax(raw_logits, pending_leaf_mask, centered, probs);
       WorldTree& wt = worlds[pending_world];
-      expand_node(wt, pending_leaf_node, pending_leaf_mask, probs, value, false, pending_world);
-      backup_path(wt, pending_path, wt.nodes[pending_leaf_node].player, value);
+      float leaf_v_abs[kMaxSeats];
+      rotate_rel_to_abs(rel_win_probs, wt.nodes[pending_leaf_node].player, num_players, leaf_v_abs);
+      expand_node(wt, pending_leaf_node, pending_leaf_mask, probs, leaf_v_abs, false, pending_world);
+      backup_path(wt, pending_path, leaf_v_abs);
       advance_simulation_schedule();
     }
   }
@@ -706,10 +762,10 @@ struct TrainingSample {
   float obs_cards[kNumCardSlots * kCardFeatDim];
   uint8_t legal_mask[kNumActions];
   float policy_target[kNumActions];
-  float policy_weight;  // 1.0 for full search turns, 0.0 for fast cap turns
-  int8_t wdl_target;    // 0=win, 1=draw, 2=loss
-  float score_diff;     // (my_final_pts - opp_final_pts) / 18.0f
-  float rem_turns;      // remaining turns / 60.0f
+  float policy_weight;          // 1.0 for unforced full-search turns
+  float win_target[kMaxSeats];  // relative-seat win share distribution (sums to 1.0 over active seats)
+  float score_diff[kMaxSeats];  // relative-seat (pts - max_other_pts) / 18.0f
+  float rem_turns;              // remaining turns / 100.0f
 };
 
 struct PendingStepRecord {
@@ -728,13 +784,15 @@ struct GameSlot {
   std::vector<PendingStepRecord> episode;
   SplitMix64 rng{1};
   int rl_steps = 0;
+  int num_players = 2;
   uint32_t game_seed = 0;
 
-  void reset_game(uint32_t seed) {
+  void reset_game(int np, uint32_t seed) {
+    num_players = np;
     game_seed = seed;
-    rs = RLState::from_game(create_game(2, seed, true));
+    rs = RLState::from_game(create_game(np, seed, true));
     episode.clear();
-    episode.reserve(80);
+    episode.reserve(128);
     rl_steps = 0;
     search.active = false;
     search.finished = false;
@@ -1282,8 +1340,13 @@ inline EngineAction choose_cpp_ismc_move(const GameState& auth_st, int max_rollo
                 : static_cast<double>(st.players[my_idx].points) / 250.0;
     } else {
       int my_p = st.players[my_idx].points;
-      int opp_p = st.players[1 - my_idx].points;
-      val = 0.5 + (my_p - opp_p) * 0.035;
+      int max_opp_p = 0;
+      for (int p = 0; p < st.num_players; ++p) {
+        if (p != my_idx && st.players[p].points > max_opp_p) {
+          max_opp_p = st.players[p].points;
+        }
+      }
+      val = (1.0 / static_cast<double>(st.num_players)) + (my_p - max_opp_p) * 0.035;
     }
     visits[pick] += 1;
     sum_val[pick] += val;
@@ -1305,6 +1368,7 @@ inline EngineAction choose_cpp_ismc_move(const GameState& auth_st, int max_rollo
 // ---------------- Vectorized Self-Play Pool ----------------
 struct SelfPlayPool {
   int num_games = 256;
+  int player_mix_mode = 0;  // 0 = mixed 25% 2P / 25% 3P / 50% 4P; 2/3/4 = fixed
   int fast_worlds = 2;
   int fast_m = 4;
   int fast_sims = 32;
@@ -1322,8 +1386,10 @@ struct SelfPlayPool {
   int64_t total_turns_sum = 0;
   int64_t total_stalemates = 0;
 
-  void init(int n_games, uint64_t base_seed, int fw, int fm, int fs, int fullw, int fullm, int fulls, float fprob) {
+  void init(int n_games, uint64_t base_seed, int mix_mode,
+            int fw, int fm, int fs, int fullw, int fullm, int fulls, float fprob) {
     num_games = n_games;
+    player_mix_mode = mix_mode;
     fast_worlds = fw;
     fast_m = fm;
     fast_sims = fs;
@@ -1338,7 +1404,8 @@ struct SelfPlayPool {
 
     for (int i = 0; i < num_games; ++i) {
       slots[i].rng = SplitMix64(base_seed + static_cast<uint64_t>(i + 1) * 0x9E3779B97F4A7C15ULL);
-      slots[i].reset_game(static_cast<uint32_t>(next_game_seed++));
+      int np = pick_slot_num_players(i, player_mix_mode);
+      slots[i].reset_game(np, static_cast<uint32_t>(next_game_seed++));
     }
   }
 
@@ -1351,8 +1418,7 @@ struct SelfPlayPool {
         }
         ++total_games_finished;
         total_turns_sum += slot.rs.gs.turn_number;
-        if (slot.rs.gs.players[0].points < kWinThreshold &&
-            slot.rs.gs.players[1].points < kWinThreshold) {
+        if (is_game_stalemate(slot.rs.gs)) {
           ++total_stalemates;
         }
         int final_turn = slot.rs.gs.turn_number;
@@ -1363,15 +1429,13 @@ struct SelfPlayPool {
           std::memcpy(ts.legal_mask, rec.legal_mask, sizeof(ts.legal_mask));
           std::memcpy(ts.policy_target, rec.policy_target, sizeof(ts.policy_target));
           ts.policy_weight = rec.policy_weight;
-          ts.wdl_target = static_cast<int8_t>(terminal_wdl_class(slot.rs.gs, rec.player_idx));
-          int opp = 1 - rec.player_idx;
-          ts.score_diff = static_cast<float>(slot.rs.gs.players[rec.player_idx].points -
-                                             slot.rs.gs.players[opp].points) / 18.0f;
-          ts.rem_turns = std::min(2.0f, static_cast<float>(std::max(0, final_turn - static_cast<int>(rec.turn_number))) / 60.0f);
+          fill_terminal_targets(slot.rs.gs, rec.player_idx, ts.win_target, ts.score_diff);
+          ts.rem_turns = std::min(2.0f, static_cast<float>(std::max(0, final_turn - static_cast<int>(rec.turn_number))) / 100.0f);
           completed_samples.push_back(ts);
         }
         uint32_t new_seed = static_cast<uint32_t>(slot.rng.next_u32());
-        slot.reset_game(new_seed);
+        int next_np = pick_slot_num_players(static_cast<int>(next_game_seed++), player_mix_mode);
+        slot.reset_game(next_np, new_seed);
       }
 
       if (!slot.search.active) {
@@ -1437,33 +1501,34 @@ struct SelfPlayPool {
     return B;
   }
 
-  void step_apply(const float* logits, const float* values) {
+  void step_apply(const float* logits, const float* win_probs) {
     int B = static_cast<int>(pending_slot_ids.size());
     #pragma omp parallel for schedule(static) if(B >= 16)
     for (int bi = 0; bi < B; ++bi) {
       GameSlot& slot = slots[pending_slot_ids[bi]];
       slot.search.receive_eval(
           logits + static_cast<size_t>(bi) * kNumActions,
-          values[bi]);
+          win_probs + static_cast<size_t>(bi) * kMaxSeats);
     }
   }
 };
 
-// ---------------- Batched Arena Eval Pool (Model vs C++ Baseline or Model vs Model) ----------------
+// ---------------- Batched Arena Eval Pool (Full N-Seat Rotation: 2P/3P/4P) ----------------
 // opponent_mode: 0 = Model B (same pool returns model_id=1), 1 = C++ Legacy1Ply, 2 = C++ ISMC-320
 struct ArenaSlot {
   RLState rs;
   MultiWorldSearch search;
   SplitMix64 rng{1};
-  int challenger_seat = 0;  // 0 or 1
+  int challenger_seat = 0;  // 0 .. num_players-1
   int rl_steps = 0;
   bool done = false;
-  float challenger_score = 0.0f;  // 1.0 sole win, 0.5 shared win, 0.0 loss
+  float challenger_score = 0.0f;  // 1.0 sole win, 1.0/k shared win, 0.0 loss
   int final_turns = 0;
   bool stalemate = false;
 };
 
 struct ArenaPool {
+  int num_players = 2;
   int num_games = 0;
   int opponent_mode = 1;  // 0=ModelB, 1=Legacy1Ply, 2=ISMC-320
   int ismc_rollouts = 320;
@@ -1474,24 +1539,26 @@ struct ArenaPool {
   std::vector<int> pending_slot_ids;
   std::vector<int> pending_model_ids;
 
-  void init_paired(
-      int num_pairs,
+  void init_rotated(
+      int n_players,
+      int num_seeds,
       uint32_t seed_base,
       uint32_t seed_stride,
       int opp_mode,
       int ch_D, int ch_M, int ch_S,
       int op_D, int op_M, int op_S) {
-    num_games = num_pairs * 2;
+    num_players = std::clamp(n_players, 2, 4);
+    num_games = num_seeds * num_players;
     opponent_mode = opp_mode;
     ch_worlds = ch_D; ch_m = ch_M; ch_sims = ch_S;
     op_worlds = op_D; op_m = op_M; op_sims = op_S;
     slots.resize(num_games);
-    for (int p = 0; p < num_pairs; ++p) {
+    for (int p = 0; p < num_seeds; ++p) {
       uint32_t deck_seed = seed_base + static_cast<uint32_t>(p) * seed_stride;
-      for (int seat = 0; seat < 2; ++seat) {
-        int idx = p * 2 + seat;
+      for (int seat = 0; seat < num_players; ++seat) {
+        int idx = p * num_players + seat;
         ArenaSlot& s = slots[idx];
-        s.rs = RLState::from_game(create_game(2, deck_seed, true));
+        s.rs = RLState::from_game(create_game(num_players, deck_seed, true));
         s.challenger_seat = seat;
         s.rl_steps = 0;
         s.done = false;
@@ -1500,7 +1567,6 @@ struct ArenaPool {
         s.stalemate = false;
         s.search.active = false;
         s.search.finished = false;
-        // Public-only deterministic RNG seed (independent of deck_seed!)
         s.rng = SplitMix64(0xCAFEBABE12345678ULL ^ static_cast<uint64_t>(idx + 1) * 0x9E3779B97F4A7C15ULL);
       }
     }
@@ -1514,10 +1580,9 @@ struct ArenaPool {
         int nw = game_winners(s.rs.gs, ws);
         bool won = false;
         for (int i = 0; i < nw; ++i) if (ws[i] == s.challenger_seat) won = true;
-        s.challenger_score = won ? (nw == 1 ? 1.0f : 0.5f) : 0.0f;
+        s.challenger_score = (won && nw > 0) ? (1.0f / static_cast<float>(nw)) : 0.0f;
         s.final_turns = s.rs.gs.turn_number;
-        s.stalemate = (s.rs.gs.players[0].points < kWinThreshold &&
-                       s.rs.gs.players[1].points < kWinThreshold);
+        s.stalemate = is_game_stalemate(s.rs.gs);
         s.done = true;
         return;
       }
@@ -1595,13 +1660,13 @@ struct ArenaPool {
     return B;
   }
 
-  void step_apply(const float* logits, const float* values) {
+  void step_apply(const float* logits, const float* win_probs) {
     int B = static_cast<int>(pending_slot_ids.size());
     #pragma omp parallel for schedule(static) if(B >= 16)
     for (int bi = 0; bi < B; ++bi) {
       slots[pending_slot_ids[bi]].search.receive_eval(
           logits + static_cast<size_t>(bi) * kNumActions,
-          values[bi]);
+          win_probs + static_cast<size_t>(bi) * kMaxSeats);
     }
   }
 };
@@ -1624,14 +1689,15 @@ int pz_global_dim() { return kGlobalDim; }
 int pz_num_card_slots() { return kNumCardSlots; }
 int pz_card_feat_dim() { return kCardFeatDim; }
 int pz_num_actions() { return kNumActions; }
+int pz_max_seats() { return kMaxSeats; }
 
 // ---- Self-Play Pool ----
-void* pz_pool_create(int num_games, uint64_t base_seed,
+void* pz_pool_create(int num_games, uint64_t base_seed, int player_mix_mode,
                      int fast_worlds, int fast_m, int fast_sims,
                      int full_worlds, int full_m, int full_sims,
                      float full_prob) {
   auto* pool = new SelfPlayPool();
-  pool->init(num_games, base_seed, fast_worlds, fast_m, fast_sims,
+  pool->init(num_games, base_seed, player_mix_mode, fast_worlds, fast_m, fast_sims,
              full_worlds, full_m, full_sims, full_prob);
   return pool;
 }
@@ -1644,8 +1710,8 @@ int pz_pool_step_collect(void* ptr, float* out_global, float* out_cards, uint8_t
   return static_cast<SelfPlayPool*>(ptr)->step_collect(out_global, out_cards, out_mask);
 }
 
-void pz_pool_step_apply(void* ptr, const float* logits, const float* values) {
-  static_cast<SelfPlayPool*>(ptr)->step_apply(logits, values);
+void pz_pool_step_apply(void* ptr, const float* logits, const float* win_probs) {
+  static_cast<SelfPlayPool*>(ptr)->step_apply(logits, win_probs);
 }
 
 int pz_pool_completed_count(void* ptr) {
@@ -1667,7 +1733,7 @@ int pz_pool_drain_samples(
     uint8_t* out_mask,
     float* out_policy,
     float* out_policy_weight,
-    int8_t* out_wdl,
+    float* out_win_target,
     float* out_score_diff,
     float* out_rem_turns) {
   auto* p = static_cast<SelfPlayPool*>(ptr);
@@ -1679,8 +1745,8 @@ int pz_pool_drain_samples(
     std::memcpy(out_mask + static_cast<size_t>(i) * kNumActions, s.legal_mask, sizeof(s.legal_mask));
     std::memcpy(out_policy + static_cast<size_t>(i) * kNumActions, s.policy_target, sizeof(s.policy_target));
     out_policy_weight[i] = s.policy_weight;
-    out_wdl[i] = s.wdl_target;
-    out_score_diff[i] = s.score_diff;
+    std::memcpy(out_win_target + static_cast<size_t>(i) * kMaxSeats, s.win_target, sizeof(s.win_target));
+    std::memcpy(out_score_diff + static_cast<size_t>(i) * kMaxSeats, s.score_diff, sizeof(s.score_diff));
     out_rem_turns[i] = s.rem_turns;
   }
   if (n > 0) {
@@ -1691,13 +1757,13 @@ int pz_pool_drain_samples(
 
 // ---- Batched Arena Pool ----
 void* pz_arena_create(
-    int num_pairs, uint32_t seed_base, uint32_t seed_stride,
+    int num_players, int num_seeds, uint32_t seed_base, uint32_t seed_stride,
     int opp_mode, int ismc_rollouts,
     int ch_D, int ch_M, int ch_S,
     int op_D, int op_M, int op_S) {
   auto* a = new ArenaPool();
   a->ismc_rollouts = ismc_rollouts;
-  a->init_paired(num_pairs, seed_base, seed_stride, opp_mode, ch_D, ch_M, ch_S, op_D, op_M, op_S);
+  a->init_rotated(num_players, num_seeds, seed_base, seed_stride, opp_mode, ch_D, ch_M, ch_S, op_D, op_M, op_S);
   return a;
 }
 
@@ -1710,8 +1776,8 @@ int pz_arena_step_collect(void* ptr, float* out_global, float* out_cards,
   return static_cast<ArenaPool*>(ptr)->step_collect(out_global, out_cards, out_mask, out_model_id);
 }
 
-void pz_arena_step_apply(void* ptr, const float* logits, const float* values) {
-  static_cast<ArenaPool*>(ptr)->step_apply(logits, values);
+void pz_arena_step_apply(void* ptr, const float* logits, const float* win_probs) {
+  static_cast<ArenaPool*>(ptr)->step_apply(logits, win_probs);
 }
 
 void pz_arena_results(void* ptr, float* out_scores, int32_t* out_turns, uint8_t* out_stalemates) {
@@ -1746,11 +1812,11 @@ int pz_game_player_points(void* ptr, int idx) { return static_cast<RLState*>(ptr
 
 float pz_game_player_score(void* ptr, int idx) {
   const GameState& gs = static_cast<RLState*>(ptr)->gs;
-  if (!gs.is_game_over) return 0.5f;
+  if (!gs.is_game_over) return 1.0f / static_cast<float>(gs.num_players);
   int ws[kMaxPlayers];
   int nw = game_winners(gs, ws);
   for (int i = 0; i < nw; ++i) {
-    if (ws[i] == idx) return (nw == 1) ? 1.0f : 0.5f;
+    if (ws[i] == idx && nw > 0) return 1.0f / static_cast<float>(nw);
   }
   return 0.0f;
 }
@@ -1760,7 +1826,7 @@ int pz_game_legal_mask(void* ptr, uint8_t* out_mask) {
 }
 
 void pz_game_encode_obs(void* ptr, int viewer_idx, float* out_global, float* out_cards) {
-  encode_obs_2p(*static_cast<RLState*>(ptr), viewer_idx, out_global, out_cards);
+  encode_obs(*static_cast<RLState*>(ptr), viewer_idx, out_global, out_cards);
 }
 
 int pz_game_apply_rl_action(void* ptr, int act_id) {
@@ -1820,9 +1886,9 @@ int pz_search_needs_eval(void* sptr, float* out_global, float* out_cards, uint8_
   return 0;
 }
 
-int pz_search_apply_eval(void* sptr, const float* logits, float value) {
+int pz_search_apply_eval(void* sptr, const float* logits, const float* win_probs) {
   auto* ss = static_cast<SingleSearch*>(sptr);
-  ss->search.receive_eval(logits, value);
+  ss->search.receive_eval(logits, win_probs);
   return ss->search.finished ? 1 : 0;
 }
 
@@ -1954,11 +2020,12 @@ int pz_game_fingerprint(void* gptr, char* out_buf, int buf_len) {
   return n;
 }
 
-// Fast OpenMP parallel fair ISMC self-play generator for optional Stage-0 warm-start.
+// Fast OpenMP parallel fair ISMC self-play generator for optional Stage-0 warm-start (2P/3P/4P).
 // Every move is strictly fair (redact_for_player inside choose_cpp_ismc_move, zero peeking).
 int pz_generate_ismc_games(
     int num_games,
     uint32_t seed_base,
+    int player_mix_mode,
     int rollouts,
     int max_samples,
     float* out_global,
@@ -1966,7 +2033,7 @@ int pz_generate_ismc_games(
     uint8_t* out_mask,
     float* out_policy,
     float* out_policy_weight,
-    int8_t* out_wdl,
+    float* out_win_target,
     float* out_score_diff,
     float* out_rem_turns) {
   if (num_games <= 0 || max_samples <= 0) return 0;
@@ -1974,9 +2041,10 @@ int pz_generate_ismc_games(
 
   #pragma omp parallel for schedule(dynamic, 1)
   for (int g = 0; g < num_games; ++g) {
-    RLState rs = RLState::from_game(create_game(2, seed_base + static_cast<uint32_t>(g) * 97u, true));
+    int np = pick_slot_num_players(g, player_mix_mode);
+    RLState rs = RLState::from_game(create_game(np, seed_base + static_cast<uint32_t>(g) * 97u, true));
     std::vector<PendingStepRecord> ep;
-    ep.reserve(80);
+    ep.reserve(128);
     int guard = 0;
     while (!rs.gs.is_game_over && guard++ < kMaxGameRLSteps) {
       uint8_t mask[kNumActions];
@@ -1992,7 +2060,7 @@ int pz_generate_ismc_games(
             uint8_t dm[kNumActions];
             int dl = legal_rl_mask(rs, dm);
             PendingStepRecord rec{};
-            encode_obs_2p(rs, rs.gs.current_player, rec.obs_global, rec.obs_cards);
+            encode_obs(rs, rs.gs.current_player, rec.obs_global, rec.obs_cards);
             std::memcpy(rec.legal_mask, dm, sizeof(dm));
             std::memset(rec.policy_target, 0, sizeof(rec.policy_target));
             rec.policy_target[62 + t] = 1.0f;
@@ -2013,7 +2081,7 @@ int pz_generate_ismc_games(
         continue;
       }
       PendingStepRecord rec{};
-      encode_obs_2p(rs, rs.gs.current_player, rec.obs_global, rec.obs_cards);
+      encode_obs(rs, rs.gs.current_player, rec.obs_global, rec.obs_cards);
       std::memcpy(rec.legal_mask, mask, sizeof(mask));
       std::memset(rec.policy_target, 0, sizeof(rec.policy_target));
       rec.policy_target[rid] = 1.0f;
@@ -2034,11 +2102,8 @@ int pz_generate_ismc_games(
       std::memcpy(ts.legal_mask, rec.legal_mask, sizeof(ts.legal_mask));
       std::memcpy(ts.policy_target, rec.policy_target, sizeof(ts.policy_target));
       ts.policy_weight = rec.policy_weight;
-      ts.wdl_target = static_cast<int8_t>(terminal_wdl_class(rs.gs, rec.player_idx));
-      int opp = 1 - rec.player_idx;
-      ts.score_diff = static_cast<float>(rs.gs.players[rec.player_idx].points -
-                                         rs.gs.players[opp].points) / 18.0f;
-      ts.rem_turns = std::min(2.0f, static_cast<float>(std::max(0, final_turn - static_cast<int>(rec.turn_number))) / 60.0f);
+      fill_terminal_targets(rs.gs, rec.player_idx, ts.win_target, ts.score_diff);
+      ts.rem_turns = std::min(2.0f, static_cast<float>(std::max(0, final_turn - static_cast<int>(rec.turn_number))) / 100.0f);
       per_game[g].push_back(ts);
     }
   }
@@ -2052,8 +2117,8 @@ int pz_generate_ismc_games(
       std::memcpy(out_mask + static_cast<size_t>(written) * kNumActions, s.legal_mask, sizeof(s.legal_mask));
       std::memcpy(out_policy + static_cast<size_t>(written) * kNumActions, s.policy_target, sizeof(s.policy_target));
       out_policy_weight[written] = s.policy_weight;
-      out_wdl[written] = s.wdl_target;
-      out_score_diff[written] = s.score_diff;
+      std::memcpy(out_win_target + static_cast<size_t>(written) * kMaxSeats, s.win_target, sizeof(s.win_target));
+      std::memcpy(out_score_diff + static_cast<size_t>(written) * kMaxSeats, s.score_diff, sizeof(s.score_diff));
       out_rem_turns[written] = s.rem_turns;
       ++written;
     }

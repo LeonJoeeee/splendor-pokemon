@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../ai/policy.dart';
+import '../pokezero_loader.dart';
 import '../../net/lan_transport.dart';
 import '../../net/protocol.dart';
 import '../../net/room_foreground_service.dart';
@@ -92,27 +93,50 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
     final diff = await showModalBottomSheet<AiDifficulty>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.all(12),
-              child: Text(
-                '选择电脑补位难度',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: Text(
+                  '选择电脑补位难度',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                ),
               ),
-            ),
-            for (final d in AiDifficulty.values)
-              ListTile(
-                leading: const Icon(Icons.smart_toy_rounded,
-                    color: AppPalette.gold),
-                title: Text(d.labelZh),
-                subtitle: Text(d.descZh),
-                onTap: () => Navigator.of(ctx).pop(d),
-              ),
-            const SizedBox(height: 8),
-          ],
+              for (final d in AiDifficulty.values)
+                ListTile(
+                  leading: const Icon(Icons.smart_toy_rounded,
+                      color: AppPalette.gold),
+                  title: Row(
+                    children: [
+                      Flexible(child: Text(d.labelZh)),
+                      if (d == AiDifficulty.champion) ...[
+                        const SizedBox(width: 8),
+                        ValueListenableBuilder<bool>(
+                          valueListenable: PokeZeroFlutterLoader.readyNotifier,
+                          builder: (_, ready, _) => Text(
+                            ready ? '· 神经网络已就绪' : '· 降级 ISMC',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: ready
+                                  ? AppPalette.emerald
+                                  : Colors.amberAccent,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  subtitle: Text(d.descZh),
+                  onTap: () => Navigator.of(ctx).pop(d),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );

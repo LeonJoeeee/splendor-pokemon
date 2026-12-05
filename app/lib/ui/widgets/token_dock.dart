@@ -1,11 +1,15 @@
 // Thumb-friendly bottom dock: Pokéball supply picker, contextual discard/evolution
 // bars, and persistent personal trainer status strip.
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../audio/game_audio.dart';
 import '../../data/cards.dart';
 import '../../engine/engine.dart';
 import '../../state/game_session.dart';
+import '../animations/table_fx_overlay.dart';
 import '../theme.dart';
 import 'pokeball_widget.dart';
 
@@ -14,6 +18,7 @@ class BottomTrainerDock extends StatelessWidget {
   final VoidCallback onOpenReserved;
   final VoidCallback onOpenTeam;
   final Widget? localVideoPreview;
+  final TableAnchorRegistry? anchors;
 
   const BottomTrainerDock({
     super.key,
@@ -21,6 +26,7 @@ class BottomTrainerDock extends StatelessWidget {
     required this.onOpenReserved,
     required this.onOpenTeam,
     this.localVideoPreview,
+    this.anchors,
   });
 
   void _haptic() {
@@ -67,8 +73,10 @@ class BottomTrainerDock extends StatelessWidget {
     } else {
       topBand = _SupplyBallTray(
         controller: controller,
+        anchors: anchors,
         onTapBall: (c) {
           _haptic();
+          unawaited(GameAudioManager.instance.playSfx(SfxCue.ballPick));
           controller.toggleSupplyBall(c);
         },
         onConfirm: () {
@@ -104,13 +112,16 @@ class BottomTrainerDock extends StatelessWidget {
           topBand,
           if (viewer != null) ...[
             const SizedBox(height: 6),
-            _MyTrainerStatusRow(
-              player: viewer,
-              isMyTurn: myTurn,
-              localVideoPreview:
-                  controller.localCameraOn ? localVideoPreview : null,
-              onOpenReserved: onOpenReserved,
-              onOpenTeam: onOpenTeam,
+            KeyedSubtree(
+              key: anchors?.keyFor('player_${controller.viewerIndex}'),
+              child: _MyTrainerStatusRow(
+                player: viewer,
+                isMyTurn: myTurn,
+                localVideoPreview:
+                    controller.localCameraOn ? localVideoPreview : null,
+                onOpenReserved: onOpenReserved,
+                onOpenTeam: onOpenTeam,
+              ),
             ),
           ],
         ],
@@ -121,12 +132,14 @@ class BottomTrainerDock extends StatelessWidget {
 
 class _SupplyBallTray extends StatelessWidget {
   final GameSessionController controller;
+  final TableAnchorRegistry? anchors;
   final void Function(BallColor) onTapBall;
   final VoidCallback onConfirm;
   final VoidCallback onClear;
 
   const _SupplyBallTray({
     required this.controller,
+    this.anchors,
     required this.onTapBall,
     required this.onConfirm,
     required this.onClear,
@@ -204,30 +217,37 @@ class _SupplyBallTray extends StatelessWidget {
             ),
           ),
         Row(
+          key: anchors?.keyFor('bank_tray'),
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
             for (final c in colorOrder)
-              PokeBallOrb(
-                key: Key('supply_${c.key}'),
-                token: PayableToken.fromBallColor(c),
-                size: 42,
-                count: pool.ofColor(c),
-                selected: draft.contains(c),
-                selectedBadge: draft.contains(c) ? (takeTwo ? 2 : 1) : null,
-                enabled: myTurn &&
-                    !controller.game.awaitingDiscard &&
-                    !controller.game.awaitingEvolve,
-                onTap: () => onTapBall(c),
+              KeyedSubtree(
+                key: anchors?.keyFor('bank_${c.key}'),
+                child: PokeBallOrb(
+                  key: Key('supply_${c.key}'),
+                  token: PayableToken.fromBallColor(c),
+                  size: 42,
+                  count: pool.ofColor(c),
+                  selected: draft.contains(c),
+                  selectedBadge: draft.contains(c) ? (takeTwo ? 2 : 1) : null,
+                  enabled: myTurn &&
+                      !controller.game.awaitingDiscard &&
+                      !controller.game.awaitingEvolve,
+                  onTap: () => onTapBall(c),
+                ),
               ),
             // Master ball (informational; acquired only via reserving).
-            Tooltip(
-              message: '大师球仅可通过预订普通卡获得',
-              child: PokeBallOrb(
-                key: const Key('supply_master'),
-                token: PayableToken.master,
-                size: 42,
-                count: pool.master,
-                enabled: true,
+            KeyedSubtree(
+              key: anchors?.keyFor('bank_master'),
+              child: Tooltip(
+                message: '大师球仅可通过预订普通卡获得',
+                child: PokeBallOrb(
+                  key: const Key('supply_master'),
+                  token: PayableToken.master,
+                  size: 42,
+                  count: pool.master,
+                  enabled: true,
+                ),
               ),
             ),
           ],

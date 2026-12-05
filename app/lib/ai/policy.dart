@@ -4,7 +4,8 @@ import '../engine/engine.dart';
 enum AiDifficulty {
   casual('休闲', '轻松上手，偏向直觉拿牌'),
   trainer('进阶', '均衡运营，善用永久加成与进化'),
-  master('大师', '深度推演，精准规划进化链与阻断');
+  master('大师', '深度推演，精准规划进化链与阻断'),
+  champion('冠军 PokeZero', '自博弈神经网络 + 蒙特卡洛树搜索（2–4 人统一最强）');
 
   final String labelZh;
   final String descZh;

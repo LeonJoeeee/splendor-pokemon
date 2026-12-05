@@ -300,7 +300,41 @@ static void test_blind_reserve_and_hidden_invariance() {
   assert(g_buy.players[0].reserved_len == 1);
   assert(g_buy.players[0].is_blind_reserved_slot(0) == false);
 
-  std::cout << "[PASS] Blind-reserve bookkeeping & hidden-state fairness invariance test\n";
+  // 7. Verify 3P & 4P blind-reserve fairness invariance + public owner_rel/stage retention!
+  for (int np : {3, 4}) {
+    GameState gm = create_game(np, static_cast<uint32_t>(7700 + np));
+    EngineAction br{};
+    br.type = kActReserveDeck;
+    br.param = 2;  // tier2 blind reserve by P0
+    apply_action_in_place(gm, br);
+    assert(gm.players[0].reserved_len == 1 && gm.players[0].is_blind_reserved_slot(0));
+    GameState gm_mut = gm;
+    int8_t orig_c = gm_mut.players[0].reserved[0];
+    DeckState& d2 = gm_mut.decks[1];
+    int8_t swap_c = d2.draw_pile[d2.draw_tail - 1];
+    d2.draw_pile[d2.draw_tail - 1] = orig_c;
+    gm_mut.players[0].reserved[0] = swap_c;
+    gm_mut.rng_seed ^= 0xCAFEBABEu;
+    for (int v = 1; v < np; ++v) {
+      float ag1[kGlobalDim], ac1[kNumCardSlots * kCardFeatDim];
+      float ag2[kGlobalDim], ac2[kNumCardSlots * kCardFeatDim];
+      encode_obs(RLState::from_game(gm), v, ag1, ac1);
+      encode_obs(RLState::from_game(gm_mut), v, ag2, ac2);
+      assert(std::memcmp(ag1, ag2, sizeof(ag1)) == 0);
+      assert(std::memcmp(ac1, ac2, sizeof(ac1)) == 0);
+      // Verify blind reserve slot encodes public stage (tier 2 -> f[10]=1) AND exact relative owner (r = (0 - v + np) % np)!
+      int r_owner = (0 - v + np) % np;
+      int slot = 14 + r_owner * 3;
+      const float* sf = ac1 + slot * kCardFeatDim;
+      assert(sf[0] == 1.0f);                // present
+      assert(sf[1 + 7] == 1.0f);            // group_id == 7 (opp_blind_res)
+      assert(sf[9 + 1] == 1.0f);            // stage 2 public tier
+      assert(sf[12 + r_owner] == 1.0f);     // relative owner encoded
+      for (int k = 16; k < kCardFeatDim; ++k) assert(sf[k] == 0.0f);  // all secret fields zeroed
+    }
+  }
+
+  std::cout << "[PASS] Blind-reserve bookkeeping & 2P/3P/4P hidden-state fairness invariance test\n";
 }
 
 static void assert_strict_conservation(const GameState& gs) {

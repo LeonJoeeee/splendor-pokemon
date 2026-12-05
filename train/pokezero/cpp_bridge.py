@@ -1,4 +1,4 @@
-"""ctypes bridge to C++17 libpokezero.so (auto-builds if missing or stale)."""
+"""ctypes bridge to C++17 libpokezero.so (unified 2P/3P/4P MaxN, auto-builds if stale)."""
 
 from __future__ import annotations
 
@@ -21,10 +21,16 @@ CPP_SOURCES = [
 
 _C_FLOAT_P = ctypes.POINTER(ctypes.c_float)
 _C_UINT8_P = ctypes.POINTER(ctypes.c_uint8)
-_C_INT8_P = ctypes.POINTER(ctypes.c_int8)
 _C_INT32_P = ctypes.POINTER(ctypes.c_int32)
 _C_INT64_P = ctypes.POINTER(ctypes.c_int64)
 _C_VOID_P = ctypes.c_void_p
+
+GLOBAL_DIM = 176
+NUM_CARD_SLOTS = 26
+CARD_FEAT_DIM = 58
+NUM_ACTIONS = 80
+MAX_SEATS = 4
+SEAT_ACTIVE_INDICES = (79, 103, 127, 151)
 
 
 def build_shared_lib(force: bool = False) -> Path:
@@ -67,11 +73,19 @@ def load_lib(force_rebuild: bool = False) -> ctypes.CDLL:
     lib.pz_num_card_slots.restype = ctypes.c_int
     lib.pz_card_feat_dim.restype = ctypes.c_int
     lib.pz_num_actions.restype = ctypes.c_int
+    lib.pz_max_seats.restype = ctypes.c_int
+
+    assert lib.pz_global_dim() == GLOBAL_DIM
+    assert lib.pz_num_card_slots() == NUM_CARD_SLOTS
+    assert lib.pz_card_feat_dim() == CARD_FEAT_DIM
+    assert lib.pz_num_actions() == NUM_ACTIONS
+    assert lib.pz_max_seats() == MAX_SEATS
 
     # SelfPlayPool
     lib.pz_pool_create.argtypes = [
         ctypes.c_int,
         ctypes.c_uint64,
+        ctypes.c_int,
         ctypes.c_int,
         ctypes.c_int,
         ctypes.c_int,
@@ -96,14 +110,15 @@ def load_lib(force_rebuild: bool = False) -> ctypes.CDLL:
         _C_UINT8_P,
         _C_FLOAT_P,
         _C_FLOAT_P,
-        _C_INT8_P,
+        _C_FLOAT_P,
         _C_FLOAT_P,
         _C_FLOAT_P,
     ]
     lib.pz_pool_drain_samples.restype = ctypes.c_int
 
-    # ArenaPool
+    # ArenaPool (full N-seat rotation)
     lib.pz_arena_create.argtypes = [
+        ctypes.c_int,
         ctypes.c_int,
         ctypes.c_uint32,
         ctypes.c_uint32,
@@ -182,7 +197,7 @@ def load_lib(force_rebuild: bool = False) -> ctypes.CDLL:
     lib.pz_search_start.restype = ctypes.c_int
     lib.pz_search_needs_eval.argtypes = [_C_VOID_P, _C_FLOAT_P, _C_FLOAT_P, _C_UINT8_P]
     lib.pz_search_needs_eval.restype = ctypes.c_int
-    lib.pz_search_apply_eval.argtypes = [_C_VOID_P, _C_FLOAT_P, ctypes.c_float]
+    lib.pz_search_apply_eval.argtypes = [_C_VOID_P, _C_FLOAT_P, _C_FLOAT_P]
     lib.pz_search_apply_eval.restype = ctypes.c_int
     lib.pz_search_result.argtypes = [_C_VOID_P, _C_FLOAT_P]
     lib.pz_search_result.restype = ctypes.c_int
@@ -192,12 +207,13 @@ def load_lib(force_rebuild: bool = False) -> ctypes.CDLL:
         ctypes.c_uint32,
         ctypes.c_int,
         ctypes.c_int,
+        ctypes.c_int,
         _C_FLOAT_P,
         _C_FLOAT_P,
         _C_UINT8_P,
         _C_FLOAT_P,
         _C_FLOAT_P,
-        _C_INT8_P,
+        _C_FLOAT_P,
         _C_FLOAT_P,
         _C_FLOAT_P,
     ]
@@ -207,30 +223,27 @@ def load_lib(force_rebuild: bool = False) -> ctypes.CDLL:
     return lib
 
 
-GLOBAL_DIM = 112
-NUM_CARD_SLOTS = 20
-CARD_FEAT_DIM = 50
-NUM_ACTIONS = 80
-
-
 class SelfPlayPool:
     def __init__(
         self,
         num_games: int = 256,
         base_seed: int = 100000,
-        fast_worlds: int = 2,
+        player_mix_mode: int = 0,  # 0=mixed 25% 2P / 25% 3P / 50% 4P; 2/3/4=fixed
+        fast_worlds: int = 1,
         fast_m: int = 4,
-        fast_sims: int = 32,
-        full_worlds: int = 4,
+        fast_sims: int = 24,
+        full_worlds: int = 2,
         full_m: int = 8,
         full_sims: int = 128,
-        full_prob: float = 0.30,
+        full_prob: float = 0.25,
     ) -> None:
         self.lib = load_lib()
         self.num_games = num_games
+        self.player_mix_mode = player_mix_mode
         self._ptr = self.lib.pz_pool_create(
             num_games,
             base_seed,
+            player_mix_mode,
             fast_worlds,
             fast_m,
             fast_sims,
@@ -262,18 +275,18 @@ class SelfPlayPool:
         self._last_batch = b
         return self._buf_g[:b], self._buf_c[:b], self._buf_m[:b]
 
-    def step_apply(self, logits: np.ndarray, values: np.ndarray) -> None:
+    def step_apply(self, logits: np.ndarray, win_probs: np.ndarray) -> None:
         logits_c = np.ascontiguousarray(logits, dtype=np.float32)
-        values_c = np.ascontiguousarray(values, dtype=np.float32)
-        if logits_c.shape != (self._last_batch, NUM_ACTIONS) or values_c.shape != (self._last_batch,):
+        win_c = np.ascontiguousarray(win_probs, dtype=np.float32)
+        if logits_c.shape != (self._last_batch, NUM_ACTIONS) or win_c.shape != (self._last_batch, MAX_SEATS):
             raise ValueError(
-                f"Expected logits ({self._last_batch}, {NUM_ACTIONS}) & values ({self._last_batch},), "
-                f"got {logits_c.shape} & {values_c.shape}"
+                f"Expected logits ({self._last_batch}, {NUM_ACTIONS}) & win_probs ({self._last_batch}, {MAX_SEATS}), "
+                f"got {logits_c.shape} & {win_c.shape}"
             )
         self.lib.pz_pool_step_apply(
             self._ptr,
             logits_c.ctypes.data_as(_C_FLOAT_P),
-            values_c.ctypes.data_as(_C_FLOAT_P),
+            win_c.ctypes.data_as(_C_FLOAT_P),
         )
 
     def completed_count(self) -> int:
@@ -295,8 +308,8 @@ class SelfPlayPool:
         out_m = np.empty((avail, NUM_ACTIONS), dtype=np.uint8)
         out_pi = np.empty((avail, NUM_ACTIONS), dtype=np.float32)
         out_pw = np.empty((avail,), dtype=np.float32)
-        out_wdl = np.empty((avail,), dtype=np.int8)
-        out_sd = np.empty((avail,), dtype=np.float32)
+        out_win = np.empty((avail, MAX_SEATS), dtype=np.float32)
+        out_sd = np.empty((avail, MAX_SEATS), dtype=np.float32)
         out_rt = np.empty((avail,), dtype=np.float32)
 
         n = self.lib.pz_pool_drain_samples(
@@ -307,7 +320,7 @@ class SelfPlayPool:
             out_m.ctypes.data_as(_C_UINT8_P),
             out_pi.ctypes.data_as(_C_FLOAT_P),
             out_pw.ctypes.data_as(_C_FLOAT_P),
-            out_wdl.ctypes.data_as(_C_INT8_P),
+            out_win.ctypes.data_as(_C_FLOAT_P),
             out_sd.ctypes.data_as(_C_FLOAT_P),
             out_rt.ctypes.data_as(_C_FLOAT_P),
         )
@@ -317,7 +330,7 @@ class SelfPlayPool:
             "legal_mask": out_m[:n],
             "policy_target": out_pi[:n],
             "policy_weight": out_pw[:n],
-            "wdl_target": out_wdl[:n],
+            "win_target": out_win[:n],
             "score_diff": out_sd[:n],
             "rem_turns": out_rt[:n],
         }
@@ -325,7 +338,9 @@ class SelfPlayPool:
 
 def run_batched_arena(
     eval_challenger: Callable[[np.ndarray, np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
-    num_pairs: int,
+    num_seeds: int | None = None,
+    num_pairs: int | None = None,  # backwards-compat alias for num_seeds
+    num_players: int = 2,
     seed_base: int = 200000,
     seed_stride: int = 97,
     opponent_mode: int = 1,  # 0=modelB, 1=Legacy1Ply, 2=ISMC-320
@@ -338,11 +353,15 @@ def run_batched_arena(
     op_m: int = 16,
     op_sims: int = 256,
 ) -> dict[str, np.ndarray]:
-    """Runs 2*num_pairs paired seat-swapped games in batched C++/OpenMP + GPU mode."""
+    """Runs num_seeds * num_players seat-rotated games (challenger plays every seat 0..N-1)."""
+    n_seeds = num_seeds if num_seeds is not None else (num_pairs if num_pairs is not None else 20)
+    if num_players < 2 or num_players > 4:
+        raise ValueError(f"num_players must be in 2..4, got {num_players}")
     lib = load_lib()
-    num_games = num_pairs * 2
+    num_games = n_seeds * num_players
     ptr = lib.pz_arena_create(
-        num_pairs,
+        num_players,
+        n_seeds,
         seed_base,
         seed_stride,
         opponent_mode,
@@ -371,29 +390,29 @@ def run_batched_arena(
                 break
             g_b, c_b, m_b, mid_b = buf_g[:b], buf_c[:b], buf_m[:b], buf_mid[:b]
             if opponent_mode != 0 or eval_opponent is None:
-                logits, values = eval_challenger(g_b, c_b, m_b)
+                logits, win_probs = eval_challenger(g_b, c_b, m_b)
             else:
                 logits = np.empty((b, NUM_ACTIONS), dtype=np.float32)
-                values = np.empty((b,), dtype=np.float32)
+                win_probs = np.empty((b, MAX_SEATS), dtype=np.float32)
                 idx0 = np.where(mid_b == 0)[0]
                 idx1 = np.where(mid_b == 1)[0]
                 if len(idx0) > 0:
                     l0, v0 = eval_challenger(g_b[idx0], c_b[idx0], m_b[idx0])
-                    logits[idx0], values[idx0] = l0, v0
+                    logits[idx0], win_probs[idx0] = l0, v0
                 if len(idx1) > 0:
                     l1, v1 = eval_opponent(g_b[idx1], c_b[idx1], m_b[idx1])
-                    logits[idx1], values[idx1] = l1, v1
+                    logits[idx1], win_probs[idx1] = l1, v1
             logits_c = np.ascontiguousarray(logits, dtype=np.float32)
-            values_c = np.ascontiguousarray(values, dtype=np.float32)
-            if logits_c.shape != (b, NUM_ACTIONS) or values_c.shape != (b,):
+            win_c = np.ascontiguousarray(win_probs, dtype=np.float32)
+            if logits_c.shape != (b, NUM_ACTIONS) or win_c.shape != (b, MAX_SEATS):
                 raise ValueError(
-                    f"Arena eval shape mismatch: expected ({b}, {NUM_ACTIONS}) & ({b},), "
-                    f"got {logits_c.shape} & {values_c.shape}"
+                    f"Arena eval shape mismatch: expected ({b}, {NUM_ACTIONS}) & ({b}, {MAX_SEATS}), "
+                    f"got {logits_c.shape} & {win_c.shape}"
                 )
             lib.pz_arena_step_apply(
                 ptr,
                 logits_c.ctypes.data_as(_C_FLOAT_P),
-                values_c.ctypes.data_as(_C_FLOAT_P),
+                win_c.ctypes.data_as(_C_FLOAT_P),
             )
 
         scores = np.empty((num_games,), dtype=np.float32)
@@ -411,10 +430,11 @@ def run_batched_arena(
 
 
 class SingleGame:
-    """Interactive C++ 2-player RLState handle (used by Dart Arena bridge & tests)."""
+    """Interactive C++ 2P/3P/4P RLState handle (used by Dart Arena bridge & tests)."""
 
     def __init__(self, seed: int, num_players: int = 2, evolve_from_reserved: bool = True, _ptr=None) -> None:
         self.lib = load_lib()
+        self.num_players = num_players
         self._ptr = _ptr if _ptr is not None else self.lib.pz_game_create(
             num_players, seed, 1 if evolve_from_reserved else 0
         )
@@ -428,7 +448,7 @@ class SingleGame:
         self.close()
 
     def clone(self) -> "SingleGame":
-        return SingleGame(0, _ptr=self.lib.pz_game_clone(self._ptr))
+        return SingleGame(0, num_players=self.num_players, _ptr=self.lib.pz_game_clone(self._ptr))
 
     @property
     def is_over(self) -> bool:
@@ -493,8 +513,8 @@ class SingleGame:
             raise ValueError(f"Failed to apply canonical action: {spec}")
 
     def fingerprint(self) -> str:
-        buf = ctypes.create_string_buffer(4096)
-        self.lib.pz_game_fingerprint(self._ptr, buf, 4096)
+        buf = ctypes.create_string_buffer(8192)
+        self.lib.pz_game_fingerprint(self._ptr, buf, 8192)
         return buf.value.decode("utf-8")
 
     def mutate_hidden_for_test(self, opp_idx: int) -> bool:
@@ -509,7 +529,7 @@ def search_single_position(
     total_sims: int = 256,
     add_gumbel: bool = False,
 ) -> tuple[int, np.ndarray]:
-    """Runs single-position multi-world Gumbel-MCTS using any Python/PyTorch eval_fn."""
+    """Runs single-position multi-world MaxN search using any Python/PyTorch eval_fn."""
     lib = load_lib()
     sptr = lib.pz_search_create()
     buf_g = np.zeros((1, GLOBAL_DIM), dtype=np.float32)
@@ -529,11 +549,18 @@ def search_single_position(
             )
             if not needs:
                 break
-            logits, values = eval_fn(buf_g, buf_c, buf_m)
-            logits_c = np.ascontiguousarray(logits[0], dtype=np.float32)
-            val = float(values[0])
+            logits, win_probs = eval_fn(buf_g, buf_c, buf_m)
+            logits_arr = np.ascontiguousarray(logits, dtype=np.float32)
+            win_arr = np.ascontiguousarray(win_probs, dtype=np.float32)
+            if logits_arr.shape != (1, NUM_ACTIONS) or win_arr.shape != (1, MAX_SEATS):
+                raise ValueError(
+                    f"Single-search eval shape mismatch: expected (1, {NUM_ACTIONS}) & (1, {MAX_SEATS}), "
+                    f"got {logits_arr.shape} & {win_arr.shape}"
+                )
             done = lib.pz_search_apply_eval(
-                sptr, logits_c.ctypes.data_as(_C_FLOAT_P), ctypes.c_float(val)
+                sptr,
+                logits_arr[0].ctypes.data_as(_C_FLOAT_P),
+                win_arr[0].ctypes.data_as(_C_FLOAT_P),
             )
         chosen = int(lib.pz_search_result(sptr, out_pi.ctypes.data_as(_C_FLOAT_P)))
         return chosen, out_pi
@@ -544,25 +571,27 @@ def search_single_position(
 def generate_ismc_warmstart(
     num_games: int,
     seed_base: int = 300000,
+    player_mix_mode: int = 0,
     rollouts: int = 160,
 ) -> dict[str, np.ndarray]:
-    """Generates fair ISMC self-play games in parallel via C++ OpenMP for Stage-0 warm-start."""
+    """Generates fair 2P/3P/4P ISMC self-play games in parallel via C++ OpenMP."""
     lib = load_lib()
     if num_games <= 0:
         return {}
-    max_samples = num_games * 160
+    max_samples = num_games * 220
     out_g = np.empty((max_samples, GLOBAL_DIM), dtype=np.float32)
     out_c = np.empty((max_samples, NUM_CARD_SLOTS, CARD_FEAT_DIM), dtype=np.float32)
     out_m = np.empty((max_samples, NUM_ACTIONS), dtype=np.uint8)
     out_pi = np.empty((max_samples, NUM_ACTIONS), dtype=np.float32)
     out_pw = np.empty((max_samples,), dtype=np.float32)
-    out_wdl = np.empty((max_samples,), dtype=np.int8)
-    out_sd = np.empty((max_samples,), dtype=np.float32)
+    out_win = np.empty((max_samples, MAX_SEATS), dtype=np.float32)
+    out_sd = np.empty((max_samples, MAX_SEATS), dtype=np.float32)
     out_rt = np.empty((max_samples,), dtype=np.float32)
 
     n = lib.pz_generate_ismc_games(
         num_games,
         seed_base,
+        player_mix_mode,
         rollouts,
         max_samples,
         out_g.ctypes.data_as(_C_FLOAT_P),
@@ -570,7 +599,7 @@ def generate_ismc_warmstart(
         out_m.ctypes.data_as(_C_UINT8_P),
         out_pi.ctypes.data_as(_C_FLOAT_P),
         out_pw.ctypes.data_as(_C_FLOAT_P),
-        out_wdl.ctypes.data_as(_C_INT8_P),
+        out_win.ctypes.data_as(_C_FLOAT_P),
         out_sd.ctypes.data_as(_C_FLOAT_P),
         out_rt.ctypes.data_as(_C_FLOAT_P),
     )
@@ -580,7 +609,7 @@ def generate_ismc_warmstart(
         "legal_mask": out_m[:n],
         "policy_target": out_pi[:n],
         "policy_weight": out_pw[:n],
-        "wdl_target": out_wdl[:n],
+        "win_target": out_win[:n],
         "score_diff": out_sd[:n],
         "rem_turns": out_rt[:n],
     }

@@ -40,6 +40,11 @@ class SeatMediaStatus {
 abstract class GameSessionController extends ChangeNotifier {
   GameState get game;
 
+  /// Monotonic state version incremented by +1 on each applied game action.
+  /// Used by UI FX overlays to animate strictly consecutive transitions and
+  /// suppress replay on reconnect/resync jumps.
+  int get stateVersion => 0;
+
   /// False briefly while an online session returns to the room lobby for rematch.
   bool get hasActiveGame => true;
 

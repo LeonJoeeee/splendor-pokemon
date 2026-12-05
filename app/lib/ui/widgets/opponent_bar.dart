@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../engine/engine.dart';
 import '../../state/game_session.dart';
+import '../animations/table_fx_overlay.dart';
 import '../theme.dart';
 
 typedef VideoBubbleBuilder = Widget? Function(
@@ -16,6 +17,7 @@ class OpponentTopBar extends StatelessWidget {
   final void Function(int playerIndex) onTapPlayer;
   final VoidCallback onOpenMenu;
   final VideoBubbleBuilder? videoBuilder;
+  final TableAnchorRegistry? anchors;
 
   const OpponentTopBar({
     super.key,
@@ -23,6 +25,7 @@ class OpponentTopBar extends StatelessWidget {
     required this.onTapPlayer,
     required this.onOpenMenu,
     this.videoBuilder,
+    this.anchors,
   });
 
   @override
@@ -44,18 +47,21 @@ class OpponentTopBar extends StatelessWidget {
                 for (var i = 0; i < opponentIndices.length; i++) ...[
                   if (i > 0) const SizedBox(width: 5),
                   Expanded(
-                    child: _OpponentMiniCard(
-                      player: game.players[opponentIndices[i]],
-                      playerIndex: opponentIndices[i],
-                      isActiveTurn: !game.isGameOver &&
-                          game.currentPlayerIndex == opponentIndices[i],
-                      media: controller.seatMedia[opponentIndices[i]],
-                      videoWidget: videoBuilder?.call(
-                        context,
-                        opponentIndices[i],
-                        false,
+                    child: KeyedSubtree(
+                      key: anchors?.keyFor('player_${opponentIndices[i]}'),
+                      child: _OpponentMiniCard(
+                        player: game.players[opponentIndices[i]],
+                        playerIndex: opponentIndices[i],
+                        isActiveTurn: !game.isGameOver &&
+                            game.currentPlayerIndex == opponentIndices[i],
+                        media: controller.seatMedia[opponentIndices[i]],
+                        videoWidget: videoBuilder?.call(
+                          context,
+                          opponentIndices[i],
+                          false,
+                        ),
+                        onTap: () => onTapPlayer(opponentIndices[i]),
                       ),
-                      onTap: () => onTapPlayer(opponentIndices[i]),
                     ),
                   ),
                 ],

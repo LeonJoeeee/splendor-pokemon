@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../../ai/policy.dart';
+import '../pokezero_loader.dart';
 import '../theme.dart';
 
 class SoloSetupConfig {
@@ -189,12 +190,54 @@ class _SoloSetupScreenState extends State<SoloSetupScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              d.labelZh,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                              ),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    d.labelZh,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                if (d == AiDifficulty.champion) ...[
+                                  const SizedBox(width: 8),
+                                  ValueListenableBuilder<bool>(
+                                    valueListenable:
+                                        PokeZeroFlutterLoader.readyNotifier,
+                                    builder: (_, ready, _) => Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: (ready
+                                                ? AppPalette.emerald
+                                                : Colors.amber)
+                                            .withValues(alpha: 0.18),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: ready
+                                              ? AppPalette.emerald
+                                              : Colors.amber,
+                                          width: 0.9,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        ready ? '神经网络已就绪' : '降级大师 ISMC',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: ready
+                                              ? AppPalette.emerald
+                                              : Colors.amberAccent,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                             Text(
                               d.descZh,

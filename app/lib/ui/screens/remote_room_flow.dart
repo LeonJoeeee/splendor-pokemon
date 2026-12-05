@@ -2,6 +2,7 @@
 // WeChat invite sharing + live voice/camera room launch).
 import 'package:material_ui/material_ui.dart';
 
+import '../../audio/game_audio.dart';
 import '../../net/agora_transport.dart';
 import '../../net/invite_codec.dart';
 import '../../net/protocol.dart';
@@ -170,6 +171,7 @@ Future<void> launchRemoteHostRoom({
   );
 
   try {
+    await GameAudioManager.instance.setVoiceCallActive(true);
     await ctrl.start();
     if (!context.mounted) {
       await ctrl.leaveAndDispose();
@@ -208,6 +210,7 @@ Future<void> launchRemoteHostRoom({
       );
     }
   } finally {
+    await GameAudioManager.instance.setVoiceCallActive(false);
     await ctrl.leaveAndDispose();
   }
 }
@@ -276,6 +279,7 @@ Future<void> launchRemoteGuestRoom({
   ctrl.addListener(syncMediaOnSeatChange);
 
   try {
+    await GameAudioManager.instance.setVoiceCallActive(true);
     await ctrl.start();
     if (!context.mounted) {
       await ctrl.leaveAndDispose();
@@ -318,6 +322,7 @@ Future<void> launchRemoteGuestRoom({
       );
     }
   } finally {
+    await GameAudioManager.instance.setVoiceCallActive(false);
     await ctrl.leaveAndDispose();
   }
 }
