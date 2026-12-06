@@ -10,8 +10,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
-const int kFallbackAppVersionCode = 3602;
-const String kFallbackAppVersionName = '2.6.2';
+const int kFallbackAppVersionCode = 3603;
+const String kFallbackAppVersionName = '2.6.3';
 
 class AppVersionInfo {
   final int versionCode;

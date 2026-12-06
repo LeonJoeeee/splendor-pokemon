@@ -106,7 +106,7 @@ class BoardCardTile extends StatelessWidget {
               ? (tileW / 100.0).clamp(1.18, 1.78)
               : 1.0;
 
-          final radius = isTabletCard ? 5.0 : 4.0;
+          final radius = isTabletCard ? 7.5 : 5.5;
           final headerH = isTabletCard ? (18.0 * scale).clamp(24.0, 31.0) : 20.0;
           final vpFont = isTabletCard ? (12.8 * scale).clamp(16.0, 22.0) : 13.5;
           final bonusBallSz =
@@ -652,7 +652,7 @@ class SpecialCardTile extends StatelessWidget {
                     ? const [Color(0xFF3A1E66), Color(0xFF21113E)]
                     : const [Color(0xFF5C1E42), Color(0xFF391229)],
               ),
-              borderRadius: BorderRadius.circular(isLarge ? 5 : 4),
+              borderRadius: BorderRadius.circular(isLarge ? 7.5 : 5.5),
               border: Border.all(
                 color: affordable
                     ? AppPalette.gold
@@ -862,7 +862,7 @@ class DeckStubTile extends StatelessWidget {
                 ? tierColors
                 : const [Color(0xFF1A2923), Color(0xFF0E1815)],
           ),
-          borderRadius: BorderRadius.circular(isWide ? 5 : 4),
+          borderRadius: BorderRadius.circular(isWide ? 7 : 5),
           border: Border.all(
             color: canReserve && remaining > 0
                 ? AppPalette.cardFace.withValues(alpha: 0.72)

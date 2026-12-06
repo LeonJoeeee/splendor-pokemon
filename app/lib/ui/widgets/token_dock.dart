@@ -27,14 +27,12 @@ class PublicSupplyBank extends StatelessWidget {
   final GameSessionController controller;
   final TableAnchorRegistry? anchors;
   final bool tabletConsoleMode;
-  final bool showBallNames;
 
   const PublicSupplyBank({
     super.key,
     required this.controller,
     this.anchors,
     this.tabletConsoleMode = false,
-    this.showBallNames = false,
   });
 
   void _haptic() {
@@ -58,12 +56,11 @@ class PublicSupplyBank extends StatelessWidget {
       builder: (context, box) {
         final availW = box.maxWidth.isFinite ? box.maxWidth : 380.0;
         final roomyTablet = tabletConsoleMode && availW >= 360.0;
-        final showNames = roomyTablet && showBallNames;
         // Phone compact mode includes a sleek 30dp vertical "球池" tag on the left.
         final sideTagW = tabletConsoleMode ? 0.0 : 34.0;
         final ballSz = tabletConsoleMode
-            ? (roomyTablet && showNames
-                ? math.min(56.0, ((availW - 36.0) / 6.0).clamp(36.0, 56.0))
+            ? (roomyTablet
+                ? math.min(54.0, ((availW - 36.0) / 6.0).clamp(36.0, 54.0))
                 : math.min(46.0, ((availW - 36.0) / 6.0).clamp(32.0, 46.0)))
             : math.min(36.0, ((availW - sideTagW - 24.0) / 6.0).clamp(30.0, 36.0));
 
@@ -95,27 +92,28 @@ class PublicSupplyBank extends StatelessWidget {
               Expanded(
                 child: KeyedSubtree(
                   key: anchors?.keyFor('bank_${c.key}'),
-                  child: GestureDetector(
-                    key: Key('supply_${c.key}'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: canPickBalls
-                        ? () {
-                            _haptic();
-                            unawaited(
-                              GameAudioManager.instance.playSfx(SfxCue.ballPick),
-                            );
-                            controller.toggleSupplyBall(c);
-                          }
-                        : null,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: tabletConsoleMode ? 52.0 : 45.0,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          PokeBallOrb(
+                  child: Semantics(
+                    label: '${visualOfColor(c).nameZh}，剩余 ${pool.ofColor(c)} 颗',
+                    button: true,
+                    enabled: canPickBalls,
+                    child: GestureDetector(
+                      key: Key('supply_${c.key}'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: canPickBalls
+                          ? () {
+                              _haptic();
+                              unawaited(
+                                GameAudioManager.instance.playSfx(SfxCue.ballPick),
+                              );
+                              controller.toggleSupplyBall(c);
+                            }
+                          : null,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: tabletConsoleMode ? 48.0 : 40.0,
+                        ),
+                        child: Center(
+                          child: PokeBallOrb(
                             token: PayableToken.fromBallColor(c),
                             size: ballSz,
                             count: pool.ofColor(c),
@@ -124,22 +122,7 @@ class PublicSupplyBank extends StatelessWidget {
                                 draft.contains(c) ? (takeTwo ? 2 : 1) : null,
                             enabled: canPickBalls,
                           ),
-                          if (showNames) ...[
-                            const SizedBox(height: 3.5),
-                            Text(
-                              visualOfColor(c).ballTypeZh,
-                              style: TextStyle(
-                                fontSize: roomyTablet ? 10.5 : 9.0,
-                                fontWeight: FontWeight.w700,
-                                color: canPickBalls
-                                    ? const Color(0xFFCDE2D7)
-                                    : AppPalette.textSecondary,
-                                height: 1.0,
-                              ),
-                            ),
-                          ] else
-                            const SizedBox(height: 10.0),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -152,47 +135,50 @@ class PublicSupplyBank extends StatelessWidget {
                   message: '大师球仅可通过预订普通卡获得',
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      minHeight: tabletConsoleMode ? 52.0 : 45.0,
+                      minHeight: tabletConsoleMode ? 48.0 : 40.0,
                     ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        PokeBallOrb(
-                          key: const Key('supply_master'),
-                          token: PayableToken.master,
-                          size: ballSz,
-                          count: pool.master,
-                          enabled: canPickBalls,
-                        ),
-                        if (showNames) ...[
-                          const SizedBox(height: 3.5),
-                          Text(
-                            '大师·订得',
-                            style: TextStyle(
-                              fontSize: roomyTablet ? 10.5 : 9.0,
-                              fontWeight: FontWeight.w700,
-                              color: canPickBalls
-                                  ? AppPalette.legendaryAccent
-                                  : AppPalette.textSecondary,
-                              height: 1.0,
-                            ),
+                    child: Center(
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.center,
+                        children: [
+                          PokeBallOrb(
+                            key: const Key('supply_master'),
+                            token: PayableToken.master,
+                            size: ballSz,
+                            count: pool.master,
+                            enabled: canPickBalls,
                           ),
-                        ] else ...[
-                          const SizedBox(height: 2.0),
-                          Text(
-                            '订得',
-                            style: TextStyle(
-                              fontSize: 8.0,
-                              fontWeight: FontWeight.w800,
-                              color: canPickBalls
-                                  ? AppPalette.legendaryAccent
-                                  : AppPalette.textSecondary,
-                              height: 1.0,
+                          Positioned(
+                            top: -4,
+                            right: -6,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3.5,
+                                vertical: 0.8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xEB22133A),
+                                borderRadius: BorderRadius.circular(3.5),
+                                border: Border.all(
+                                  color: AppPalette.legendaryAccent
+                                      .withValues(alpha: 0.85),
+                                  width: 0.9,
+                                ),
+                              ),
+                              child: Text(
+                                '订',
+                                style: TextStyle(
+                                  fontSize: roomyTablet ? 9.0 : 7.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: const Color(0xFFE7D6FF),
+                                  height: 1.0,
+                                ),
+                              ),
                             ),
                           ),
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
