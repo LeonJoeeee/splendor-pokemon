@@ -106,7 +106,7 @@ class BoardCardTile extends StatelessWidget {
               ? (tileW / 100.0).clamp(1.18, 1.78)
               : 1.0;
 
-          final radius = isTabletCard ? 10.0 : 7.0;
+          final radius = isTabletCard ? 5.0 : 4.0;
           final headerH = isTabletCard ? (18.0 * scale).clamp(24.0, 31.0) : 20.0;
           final vpFont = isTabletCard ? (12.8 * scale).clamp(16.0, 22.0) : 13.5;
           final bonusBallSz =
@@ -133,15 +133,15 @@ class BoardCardTile extends StatelessWidget {
               ),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0x99060E0B),
-                  offset: Offset(0, isTabletCard ? 3.2 : 2.2),
+                  color: const Color(0xAA060E0B),
+                  offset: Offset(0, isTabletCard ? 3.5 : 2.2),
                   blurRadius: 0,
                 ),
                 if (glowColor != null)
                   BoxShadow(
                     color: glowColor.withValues(alpha: 0.42),
-                    blurRadius: isTabletCard ? 10 : 7,
-                    spreadRadius: 0.4,
+                    blurRadius: isTabletCard ? 6 : 5,
+                    spreadRadius: 0.3,
                   ),
               ],
             ),
@@ -236,23 +236,23 @@ class BoardCardTile extends StatelessWidget {
                         final bodyH = box.maxHeight;
                         final bodyW = box.maxWidth;
                         final tight = !isTabletCard && (bodyH < 72 || bodyW < 74);
-                        final usableArtH = math.max(24.0, bodyH - nameBarH - 4);
+                        final usableArtH = math.max(24.0, bodyH - nameBarH - 2);
                         final topClearance =
                             (!isTabletCard && actionBadgeText != null)
-                                ? (tight ? 12.0 : 14.0)
+                                ? (tight ? 4.0 : 6.0)
                                 : 0.0;
                         final availSpriteH =
-                            math.max(22.0, usableArtH - topClearance);
+                            math.max(24.0, usableArtH - topClearance);
                         final artSize = isTabletCard
                             ? math
-                                .min(usableArtH * 0.72, bodyW * 0.58)
-                                .clamp(44.0, 116.0)
+                                .min(usableArtH * 0.78, bodyW * 0.64)
+                                .clamp(52.0, 124.0)
                             : math
                                 .min(
-                                  availSpriteH * (tight ? 0.80 : 0.86),
-                                  bodyW * 0.56,
+                                  availSpriteH * (tight ? 0.92 : 0.96),
+                                  bodyW * 0.68,
                                 )
-                                .clamp(24.0, 52.0);
+                                .clamp(32.0, 66.0);
                         final costRowH = isTabletCard
                             ? ((usableArtH - 4) / (costs.length + 1.15))
                                 .clamp(15.0, 24.0)
@@ -263,7 +263,7 @@ class BoardCardTile extends StatelessWidget {
                           math.max(0.0, usableArtH - artSize),
                           topClearance + (availSpriteH - artSize) * 0.50,
                         );
-                        final rightInset = isTabletCard ? 8.0 : 4.0;
+                        final rightInset = isTabletCard ? 6.0 : 1.5;
 
                         return Stack(
                           clipBehavior: Clip.hardEdge,
@@ -499,7 +499,7 @@ class _CardEvoHeaderBadge extends StatelessWidget {
               dexId: targetCard.dexId,
               nameZh: targetCard.nameZh,
               accentColor: targetCard.bonus,
-              size: large ? 18 : 13,
+              size: large ? 20 : 14.5,
             ),
             if (showTargetName) ...[
               const SizedBox(width: 2.5),
@@ -634,8 +634,8 @@ class SpecialCardTile extends StatelessWidget {
         builder: (context, box) {
           final isLarge = box.maxHeight >= 86 && box.maxWidth >= 230;
           final spriteSz = isLarge
-              ? (box.maxHeight * 0.72).clamp(48.0, 74.0)
-              : 40.0;
+              ? (box.maxHeight * 0.78).clamp(54.0, 82.0)
+              : (box.maxHeight * 0.82).clamp(44.0, 56.0);
           final bonusBallSz = isLarge ? 18.0 : 12.5;
           final costPipSz = isLarge ? 19.5 : 13.5;
 
@@ -652,7 +652,7 @@ class SpecialCardTile extends StatelessWidget {
                     ? const [Color(0xFF3A1E66), Color(0xFF21113E)]
                     : const [Color(0xFF5C1E42), Color(0xFF391229)],
               ),
-              borderRadius: BorderRadius.circular(isLarge ? 10 : 7),
+              borderRadius: BorderRadius.circular(isLarge ? 5 : 4),
               border: Border.all(
                 color: affordable
                     ? AppPalette.gold
@@ -661,14 +661,14 @@ class SpecialCardTile extends StatelessWidget {
               ),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0x99060E0B),
-                  offset: Offset(0, isLarge ? 3.0 : 2.2),
+                  color: const Color(0xAA060E0B),
+                  offset: Offset(0, isLarge ? 3.5 : 2.2),
                   blurRadius: 0,
                 ),
                 if (affordable)
                   BoxShadow(
                     color: AppPalette.gold.withValues(alpha: 0.45),
-                    blurRadius: isLarge ? 10 : 7,
+                    blurRadius: isLarge ? 6 : 5,
                   ),
               ],
             ),
@@ -862,7 +862,7 @@ class DeckStubTile extends StatelessWidget {
                 ? tierColors
                 : const [Color(0xFF1A2923), Color(0xFF0E1815)],
           ),
-          borderRadius: BorderRadius.circular(isWide ? 9 : 6),
+          borderRadius: BorderRadius.circular(isWide ? 5 : 4),
           border: Border.all(
             color: canReserve && remaining > 0
                 ? AppPalette.cardFace.withValues(alpha: 0.72)

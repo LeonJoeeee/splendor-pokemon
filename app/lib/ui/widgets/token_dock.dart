@@ -294,7 +294,7 @@ class PublicSupplyBank extends StatelessWidget {
                       ? AppPalette.emerald.withValues(alpha: 0.72)
                       : AppPalette.borderSubtle,
               borderWidth: hasSelection ? 1.8 : (canPickBalls ? 1.3 : 1.1),
-              radius: tabletConsoleMode ? 9 : 8,
+              radius: tabletConsoleMode ? 5 : 4.5,
               glowColor: hasSelection ? AppPalette.gold : null,
               hardShadowOffset: tabletConsoleMode ? 2.0 : 1.8,
             ),
@@ -489,14 +489,14 @@ class BottomTrainerDock extends StatelessWidget {
                   color: const Color(0xF5142822),
                   borderColor: dockBorderColor,
                   borderWidth: myTurn ? 2.0 : 1.4,
-                  radius: 10,
+                  radius: 5,
                   glowColor: myTurn ? dockBorderColor : null,
                   hardShadowOffset: 2.5,
                 )
               : BoxDecoration(
                   color: const Color(0xF5142822),
                   borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(11)),
+                      const BorderRadius.vertical(top: Radius.circular(6)),
                   border: Border(
                     top: BorderSide(
                       color: dockBorderColor,
@@ -1310,7 +1310,7 @@ class _PersonalColorColumn extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: large ? 6 : 3.5),
       decoration: BoxDecoration(
         color: trayBg,
-        borderRadius: BorderRadius.circular(large ? 10 : 8),
+        borderRadius: BorderRadius.circular(large ? 5 : 4.5),
         border: Border.all(color: trayBorder, width: trayBorderW),
         boxShadow: canTapToDiscard
             ? [

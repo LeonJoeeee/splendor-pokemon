@@ -743,173 +743,6 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  void _showAllEvolutionsSheet(
-    PlayerState viewer,
-    List<EvolutionProgressItem> items,
-  ) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.auto_awesome, color: AppPalette.cyanEvo, size: 18),
-                  const SizedBox(width: 6),
-                  Text(
-                    '全部可进化宝可梦（${items.length}只）',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  const Spacer(),
-                  const Text(
-                    '显示进化净增分',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppPalette.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.55,
-                ),
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (_, idx) {
-                    final item = items[idx];
-                    final target = item.availableTarget;
-                    final net = item.netVpGain;
-                    return InkWell(
-                      onTap: target != null
-                          ? () {
-                              Navigator.of(ctx).pop();
-                              _openCardSheet(
-                                target,
-                                fromReserved: !item.availableOnBoard,
-                              );
-                            }
-                          : null,
-                      borderRadius: BorderRadius.circular(9),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        decoration: retroPanelDecoration(
-                          color: item.readyNow
-                              ? const Color(0xFF103E4C)
-                              : AppPalette.surface,
-                          borderColor: item.readyNow
-                              ? AppPalette.cyanEvo
-                              : item.bonusesMet
-                                  ? AppPalette.emerald
-                                  : AppPalette.borderSubtle,
-                          borderWidth: item.readyNow ? 1.6 : 1.1,
-                          radius: 9,
-                          hardShadowOffset: 1.5,
-                        ),
-                        child: Row(
-                          children: [
-                            PokemonSprite(
-                              dexId: item.ownedCard.dexId,
-                              nameZh: item.ownedCard.nameZh,
-                              accentColor: item.ownedCard.bonus,
-                              size: 32,
-                            ),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 5),
-                              child: Icon(
-                                Icons.arrow_forward_rounded,
-                                size: 15,
-                                color: AppPalette.gold,
-                              ),
-                            ),
-                            PokemonSprite(
-                              dexId: item.targetSample.dexId,
-                              nameZh: item.targetSample.nameZh,
-                              accentColor: item.targetSample.bonus,
-                              size: 36,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${item.ownedCard.nameZh} → ${item.targetSample.nameZh}${net > 0 ? " (净+$net分)" : ""}',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w900,
-                                      color: AppPalette.textPrimary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Row(
-                                    children: [
-                                      MiniBallIcon.fromColor(
-                                        item.requiredColor,
-                                        size: 13,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Expanded(
-                                        child: Text(
-                                          item.readyNow
-                                              ? (item.availableOnBoard
-                                                  ? '已在场上 · 点此查看或进化'
-                                                  : '在预订区 · 点此查看或进化')
-                                              : item.bonusesMet
-                                                  ? '折扣已满 (${item.currentCount}/${item.requiredCount}) · 等待翻出'
-                                                  : '还差 ${item.missingCount} 个折扣 (${item.currentCount}/${item.requiredCount})',
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: item.readyNow
-                                                ? AppPalette.cyanEvo
-                                                : item.bonusesMet
-                                                    ? AppPalette.emerald
-                                                    : AppPalette.textSecondary,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (target != null)
-                              const Icon(
-                                Icons.chevron_right_rounded,
-                                color: AppPalette.cyanEvo,
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   /// First-Principles Landscape Dual-Pane Tabletop Layout crafted for Android
   /// tablets (Xiaomi Pad 9 Pro Max 13.3" 3:2, 16:10 tablets, and landscape windows).
   /// Tablets lock strictly to landscape; portrait-tablet bloat is removed.
@@ -1044,8 +877,8 @@ class _GameScreenState extends State<GameScreen> {
                     : actualEvoRows == 0
                         ? 34.0
                         : (spaciousH
-                            ? (actualEvoRows == 2 ? 142.0 : 86.0)
-                            : (actualEvoRows == 2 ? 112.0 : 70.0));
+                            ? (actualEvoRows == 2 ? 148.0 : 92.0)
+                            : (actualEvoRows == 2 ? 116.0 : 74.0));
                 final dockH = (spaciousH ? 168.0 : 146.0) +
                     (hasEvolveStrip ? 96.0 : 0.0) +
                     (hasDiscardBanner ? 50.0 : 0.0);
@@ -1197,11 +1030,13 @@ class _GameScreenState extends State<GameScreen> {
                               fromReserved: !item.availableOnBoard,
                             );
                           } else {
-                            _showAllEvolutionsSheet(viewer, evoProgress);
+                            showPlayerInspectorSheet(
+                              context: context,
+                              player: viewer,
+                              isSelf: true,
+                            );
                           }
                         },
-                        onTapMore: () =>
-                            _showAllEvolutionsSheet(viewer, evoProgress),
                       ),
                       SizedBox(height: gap),
                     ],
@@ -1457,11 +1292,13 @@ class _GameScreenState extends State<GameScreen> {
                               fromReserved: !item.availableOnBoard,
                             );
                           } else {
-                            _showAllEvolutionsSheet(viewer, evoProgress);
+                            showPlayerInspectorSheet(
+                              context: context,
+                              player: viewer,
+                              isSelf: true,
+                            );
                           }
                         },
-                        onTapMore: () =>
-                            _showAllEvolutionsSheet(viewer, evoProgress),
                       ),
                     ],
                   ],
@@ -1772,7 +1609,7 @@ class _InlineReservedPanel extends StatelessWidget {
             ? AppPalette.emerald.withValues(alpha: 0.85)
             : AppPalette.borderSubtle,
         borderWidth: hasReady ? 1.5 : 1.2,
-        radius: 9,
+        radius: 5,
         hardShadowOffset: 1.8,
       ),
       child: Column(
@@ -1843,7 +1680,7 @@ class _InlineReservedPanel extends StatelessWidget {
                         : Container(
                             decoration: BoxDecoration(
                               color: AppPalette.surface.withValues(alpha: 0.35),
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(4.5),
                               border: Border.all(
                                 color: AppPalette.borderSubtle
                                     .withValues(alpha: 0.65),
@@ -1966,7 +1803,7 @@ class _CompactReservedCardTile extends StatelessWidget {
             end: Alignment.bottomCenter,
             colors: [AppPalette.cardFace, bonusVis.cardTint],
           ),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(4.5),
           border: Border.all(color: borderColor, width: borderW),
           boxShadow: [
             const BoxShadow(

@@ -225,23 +225,24 @@ class _PokeBallPainter extends CustomPainter {
       PayableToken.master => (const Color(0xFF9F6BE8), const Color(0xFF6E35B8)),
     };
 
-    final topPaint = Paint();
-    if (detailed) {
-      topPaint.shader = RadialGradient(
-        center: const Alignment(-0.32, -0.45),
-        radius: 0.92,
-        colors: [topLight, topPrimary],
-      ).createShader(rect);
-    } else {
-      // Flat vivid single-hue fill at thumbnail sizes (< 20px) for razor-sharp legibility.
-      topPaint.color = token == PayableToken.yellow
+    // Crisp flat single-hue fill across both phone thumbnails and large tablet orbs
+    // (preserving authentic GBA pixel-art cel shading instead of smooth airbrushed gradients).
+    final topPaint = Paint()
+      ..color = token == PayableToken.yellow
           ? const Color(0xFFF2C21A)
           : topPrimary;
-    }
     canvas.drawRect(
       Rect.fromLTWH(0, 0, w, h * 0.52),
       topPaint,
     );
+
+    // Stepped 2-tone pixel shoulder band on large orbs (>= 20px) for tactile retro depth.
+    if (detailed) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, w * 0.56, h * 0.17),
+        Paint()..color = topLight.withValues(alpha: 0.42),
+      );
+    }
 
     // Master Ball retains a clean centered white "M" to distinguish wild tokens at a glance,
     // including compact 9.5dp Rare/Legendary card cost pips on phones.
@@ -261,12 +262,16 @@ class _PokeBallPainter extends CustomPainter {
       canvas.drawPath(mPath, mStroke);
     }
 
-    // Subtle crisp pixel specular dot on upper-left shoulder (large non-Master orbs only).
+    // Crisp square pixel specular block on upper-left shoulder (large non-Master orbs only).
     if (detailed && token != PayableToken.master) {
-      canvas.drawCircle(
-        Offset(w * 0.30, h * 0.22),
-        (radius * 0.11).clamp(1.0, 3.2),
-        Paint()..color = Colors.white.withValues(alpha: 0.38),
+      final px = (w * 0.11).clamp(2.0, 6.0);
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset(w * 0.30, h * 0.23),
+          width: px,
+          height: px,
+        ),
+        Paint()..color = Colors.white.withValues(alpha: 0.42),
       );
     }
 
