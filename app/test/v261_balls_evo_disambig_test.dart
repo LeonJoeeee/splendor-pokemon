@@ -82,9 +82,9 @@ Future<List<(int r, int g, int b)>> _sampleUpperDomePixels(
 }
 
 void main() {
-  group('v2.6.1 Uniform Single-Color Poké Ball Upper Dome', () {
+  group('v2.6.1+ High-Distinction Iconic Poké Ball Upper Domes', () {
     testWidgets(
-      'Thumbnails (10px, 14px) and large orbs (44px) render pure single-hue domes without cross-color stripes/dots, while Master Ball retains white M',
+      'Thumbnails (10px, 14px) and large orbs (44px) prevent Blue<->Yellow & Red<->Pink confusion while keeping iconic markings',
       (tester) async {
         for (final sz in const [10, 14, 44]) {
           final isMini = sz < 24;
@@ -92,7 +92,7 @@ void main() {
               ? MiniBallIcon(token: t, size: sz.toDouble())
               : PokeBallOrb(token: t, size: sz.toDouble());
 
-          // Blue ball: ZERO crimson wing stripes (every pixel must be blue-dominant).
+          // Blue ball (Great Ball): icy-white wings, ZERO crimson/red bleed!
           final bluePx = await _sampleUpperDomePixels(
             tester,
             makeBall(PayableToken.blue),
@@ -105,33 +105,59 @@ void main() {
             reason: 'Blue ball ($sz px) must not have red wing stripes',
           );
 
-          // Black ball: ZERO yellow H-arch / cap pixels.
+          // Black ball (Ultra Ball): obsidian charcoal dominates (>= 60% dark pixels)
+          // while large 44px orb keeps its sleek iconic gold H-stripe.
           final blackPx = await _sampleUpperDomePixels(
             tester,
             makeBall(PayableToken.black),
             sz,
           );
           expect(blackPx, isNotEmpty);
+          final darkCount =
+              blackPx.where((p) => p.$1 < 95 && p.$2 < 100 && p.$3 < 115).length;
           expect(
-            blackPx.where((p) => p.$1 > 160 && p.$2 > 130 && p.$3 < 90),
-            isEmpty,
-            reason: 'Black ball ($sz px) must not have yellow stripes',
+            darkCount / blackPx.length,
+            greaterThanOrEqualTo(0.60),
+            reason: 'Black ball ($sz px) must remain unmistakably dark obsidian',
           );
+          if (sz == 44) {
+            expect(
+              blackPx.where((p) => p.$1 > 200 && p.$2 > 160 && p.$3 < 90),
+              isNotEmpty,
+              reason: 'Large Ultra Ball (44px) should keep sleek gold H-stripe',
+            );
+          }
 
-          // Pink ball: ZERO golden-yellow crest arc pixels.
+          // Red vs Pink: strong color separation (Sakura Pink has much higher blue channel
+          // than Scarlet Red, and ZERO golden-yellow crest pixels).
+          final redPx = await _sampleUpperDomePixels(
+            tester,
+            makeBall(PayableToken.red),
+            sz,
+          );
           final pinkPx = await _sampleUpperDomePixels(
             tester,
             makeBall(PayableToken.pink),
             sz,
           );
+          expect(redPx, isNotEmpty);
           expect(pinkPx, isNotEmpty);
           expect(
             pinkPx.where((p) => p.$1 > 200 && p.$2 > 170 && p.$3 < 110),
             isEmpty,
             reason: 'Pink ball ($sz px) must not have yellow crest arc',
           );
+          final redAvgB =
+              redPx.fold<int>(0, (s, p) => s + p.$3) / redPx.length;
+          final pinkAvgB =
+              pinkPx.fold<int>(0, (s, p) => s + p.$3) / pinkPx.length;
+          expect(
+            pinkAvgB - redAvgB,
+            greaterThanOrEqualTo(80.0),
+            reason: 'Pink ($sz px) must be clearly separated from Scarlet Red',
+          );
 
-          // Yellow ball: ZERO blue side dots.
+          // Yellow ball (Quick Ball): cream/amber X-crest, ZERO blue side dots!
           final yellowPx = await _sampleUpperDomePixels(
             tester,
             makeBall(PayableToken.yellow),
@@ -143,8 +169,15 @@ void main() {
             isEmpty,
             reason: 'Yellow ball ($sz px) must not have blue side accents',
           );
+          if (sz == 44) {
+            expect(
+              yellowPx.where((p) => p.$1 > 235 && p.$2 > 225 && p.$3 > 160),
+              isNotEmpty,
+              reason: 'Large Quick Ball (44px) should render its bright cream X-crest',
+            );
+          }
 
-          // Master ball: ZERO rose-magenta bumps, HAS crisp white "M" stroke.
+          // Master ball: orchid-violet pads (ZERO rose-magenta clash with pink), HAS crisp white "M".
           final masterPx = await _sampleUpperDomePixels(
             tester,
             makeBall(PayableToken.master),

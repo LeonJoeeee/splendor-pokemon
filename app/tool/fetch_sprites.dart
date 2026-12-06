@@ -1,7 +1,7 @@
-// Fetch the 56 unique Gen-1 Pokémon pixel-art sprites (Gen 5 Black/White 96x96)
+// Fetch the 56 unique Gen-1 Pokémon modern official-artwork illustrations
 // referenced by ../src/data/cards.ts (+ Pikachu #25) into app/assets/sprites/<dexId>.png
 // for offline APK bundling, losslessly trimming excess transparent margins into a tight
-// centered square so every sprite renders crisp and legible on both phones and tablets.
+// centered square so every Pokémon fills its card cleanly on both phones and tablets.
 // Artwork belongs to original rights holders; assets/sprites/*.png is gitignored.
 // Usage (from app/): dart run tool/fetch_sprites.dart [--force]
 
@@ -10,9 +10,9 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-const String _spriteStyleMarker = 'gen5-bw-pixel-trimmed-v1';
-const int _minSquareCanvasPx = 44;
-const int _trimMarginPx = 2;
+const String _spriteStyleMarker = 'official-artwork-trimmed-v1';
+const int _minSquareCanvasPx = 128;
+const int _trimMarginPx = 6;
 
 Future<void> main(List<String> args) async {
   final forceRefetch = args.contains('--force');
@@ -64,17 +64,14 @@ Future<void> main(List<String> args) async {
 
       final urls = [
         Uri.parse(
-          'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/$id.png',
+          'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/$id.png',
         ),
         Uri.parse(
-          'https://cdn.jsdelivr.net/gh/PokeAPI/sprites@master/sprites/pokemon/versions/generation-v/black-white/$id.png',
-        ),
-        Uri.parse(
-          'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-iii/firered-leafgreen/$id.png',
+          'https://cdn.jsdelivr.net/gh/PokeAPI/sprites@master/sprites/pokemon/other/official-artwork/$id.png',
         ),
       ];
 
-      List<int>? bytes;
+      Uint8List? processed;
       for (final uri in urls) {
         try {
           final req = await client.getUrl(uri).timeout(const Duration(seconds: 15));
@@ -84,29 +81,29 @@ Future<void> main(List<String> args) async {
                 .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk))
                 .timeout(const Duration(seconds: 25));
             if (chunks.length > 128 && _hasPngSignature(chunks)) {
-              bytes = chunks;
-              break;
+              final raw = Uint8List.fromList(chunks);
+              final trimmedBytes = _trimPixelPngToSquare(
+                raw,
+                margin: _trimMarginPx,
+                minSide: _minSquareCanvasPx,
+              );
+              if (trimmedBytes != null) {
+                processed = trimmedBytes;
+                break;
+              }
             }
           } else {
             await res.drain<void>().timeout(const Duration(seconds: 5));
           }
         } catch (_) {
-          // Try next fallback mirror.
+          // Try next fallback mirror if response is truncated or malformed.
         }
       }
 
-      if (bytes != null) {
-        final raw = Uint8List.fromList(bytes);
-        final processed = _trimPixelPngToSquare(
-          raw,
-          margin: _trimMarginPx,
-          minSide: _minSquareCanvasPx,
-        );
-        if (processed != null) {
-          trimmed++;
-        }
+      if (processed != null) {
+        trimmed++;
         final tmp = File('${outFile.path}.tmp');
-        await tmp.writeAsBytes(processed ?? raw, flush: true);
+        await tmp.writeAsBytes(processed, flush: true);
         await tmp.rename(outFile.path);
         ok++;
       } else {

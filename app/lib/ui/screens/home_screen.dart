@@ -1020,8 +1020,7 @@ class _HomeCoverEmblem extends StatelessWidget {
                     width: 96 * s,
                     height: 96 * s,
                     fit: BoxFit.contain,
-                    filterQuality: FilterQuality.none,
-                    isAntiAlias: false,
+                    filterQuality: FilterQuality.medium,
                     errorBuilder: (_, _, _) => Padding(
                       padding: EdgeInsets.only(top: 14 * s, right: 8 * s),
                       child: PokeBallOrb(

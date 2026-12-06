@@ -1,6 +1,11 @@
-// Clean high-contrast 6-Pokéball custom painter (uniform single-color upper dome
-// for instant thumbnail legibility; Master Ball retains crisp white "M"),
-// compact MiniBallIcon for cards/trackers, and crisp retro CostPip / BonusBadge widgets.
+// Authentic 6-Pokéball custom painter with high-contrast, zero-cross-color markings:
+// - Red (Poké Ball): vivid scarlet dome + gloss arc over pure ivory bottom.
+// - Blue (Great Ball): cobalt dome + icy-white twin angled wings (zero red bleed).
+// - Yellow (Quick Ball): radiant golden-canary dome + cream/amber X-crest (zero blue).
+// - Pink (Heal Ball): bright sakura-pink dome + pearl-white ribbons + blush bottom (clear from red).
+// - Black (Ultra Ball): deep obsidian dome + sleek iconic gold H-stripe (obsidian dominant).
+// - Master Ball: royal amethyst dome + soft orchid-violet shoulder pads + crisp white "M".
+// Includes compact MiniBallIcon for cards/trackers and crisp retro CostPip / BonusBadge widgets.
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -203,74 +208,213 @@ class _PokeBallPainter extends CustomPainter {
     final center = Offset(w / 2, h / 2);
     final radius = math.min(w, h) / 2;
     final rect = Rect.fromCircle(center: center, radius: radius);
-    final vis = visualOfToken(token);
 
     canvas.save();
     canvas.clipPath(Path()..addOval(rect));
 
-    // Uniform ivory parchment bottom hemisphere for crisp top/bottom contrast.
+    // Bottom hemisphere: crisp ivory for most balls; soft sakura-blush for Pink
+    // (Heal Ball) to maximize instant visual separation from Scarlet Red even at 10px!
+    final bottomColor = token == PayableToken.pink
+        ? const Color(0xFFFFE1F2)
+        : const Color(0xFFF6F2E8);
     canvas.drawRect(
       Rect.fromLTWH(0, h * 0.50, w, h * 0.52),
-      Paint()..color = const Color(0xFFF5F1E6),
+      Paint()..color = bottomColor,
     );
 
-    // Uniform single-color upper hemisphere per ball type (no cross-color stripes
-    // or dots that visually blur together at small thumbnail sizes).
+    // Distinct, well-separated base hue per ball type.
     final (Color topLight, Color topPrimary) = switch (token) {
-      PayableToken.red => (vis.light, vis.primary),
-      PayableToken.blue => (vis.light, vis.primary),
-      PayableToken.yellow => (const Color(0xFFFFE55C), const Color(0xFFE8B015)),
-      PayableToken.pink => (const Color(0xFFFF9ECE), const Color(0xFFE05A9E)),
-      PayableToken.black => (const Color(0xFF3A4352), const Color(0xFF1B2029)),
-      PayableToken.master => (const Color(0xFF9F6BE8), const Color(0xFF6E35B8)),
+      PayableToken.red => (const Color(0xFFFF594F), const Color(0xFFD11B1B)),
+      PayableToken.blue => (const Color(0xFF56A4FF), const Color(0xFF1A64CC)),
+      PayableToken.yellow => (const Color(0xFFFFEE5C), const Color(0xFFE3A408)),
+      PayableToken.pink => (const Color(0xFFFFB5E0), const Color(0xFFF063B3)),
+      PayableToken.black => (const Color(0xFF3A4352), const Color(0xFF171C24)),
+      PayableToken.master => (const Color(0xFFA268EE), const Color(0xFF662CB8)),
     };
 
-    // Crisp flat single-hue fill across both phone thumbnails and large tablet orbs
-    // (preserving authentic GBA pixel-art cel shading instead of smooth airbrushed gradients).
-    final topPaint = Paint()
-      ..color = token == PayableToken.yellow
-          ? const Color(0xFFF2C21A)
+    final topPaint = Paint();
+    if (detailed) {
+      topPaint.shader = RadialGradient(
+        center: const Alignment(-0.32, -0.45),
+        radius: 0.92,
+        colors: [topLight, topPrimary],
+      ).createShader(rect);
+    } else {
+      topPaint.color = token == PayableToken.yellow
+          ? const Color(0xFFF6C618)
           : topPrimary;
+    }
     canvas.drawRect(
       Rect.fromLTWH(0, 0, w, h * 0.52),
       topPaint,
     );
 
-    // Stepped 2-tone pixel shoulder band on large orbs (>= 20px) for tactile retro depth.
-    if (detailed) {
-      canvas.drawRect(
-        Rect.fromLTWH(0, 0, w * 0.56, h * 0.17),
-        Paint()..color = topLight.withValues(alpha: 0.42),
-      );
+    // Sculpted iconic Poké Ball markings engineered strictly within non-conflicting
+    // color families so every ball looks rich & authentic with ZERO pair confusion.
+    switch (token) {
+      case PayableToken.red:
+        // Classic Poké Ball: crisp curved specular gloss sheen on deep scarlet dome.
+        if (detailed) {
+          canvas.drawArc(
+            Rect.fromCircle(center: center, radius: radius * 0.72),
+            -math.pi * 0.80,
+            math.pi * 0.34,
+            false,
+            Paint()
+              ..color = Colors.white.withValues(alpha: 0.28)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = (w * 0.065).clamp(1.2, 3.0)
+              ..strokeCap = StrokeCap.round,
+          );
+        }
+      case PayableToken.blue:
+        // Great Ball: signature twin angled wings in icy sky-white (ZERO red bleed!).
+        final wingFill = Paint()
+          ..color = detailed ? const Color(0xFFE2F2FF) : const Color(0xFFCDE8FF)
+          ..style = PaintingStyle.fill;
+        final leftWing = Path()
+          ..moveTo(w * 0.05, h * 0.26)
+          ..lineTo(w * 0.33, h * 0.10)
+          ..lineTo(w * 0.39, h * 0.21)
+          ..lineTo(w * 0.13, h * 0.37)
+          ..close();
+        final rightWing = Path()
+          ..moveTo(w * 0.95, h * 0.26)
+          ..lineTo(w * 0.67, h * 0.10)
+          ..lineTo(w * 0.61, h * 0.21)
+          ..lineTo(w * 0.87, h * 0.37)
+          ..close();
+        canvas.drawPath(leftWing, wingFill);
+        canvas.drawPath(rightWing, wingFill);
+        if (detailed) {
+          final wingEdge = Paint()
+            ..color = const Color(0xFF0E418F)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = (w * 0.028).clamp(0.8, 1.5);
+          canvas.drawPath(leftWing, wingEdge);
+          canvas.drawPath(rightWing, wingEdge);
+        }
+      case PayableToken.yellow:
+        // Quick Ball: iconic bold cream-lemon X-arms radiating cleanly from the center
+        // button with warm amber trim (ZERO blue pixels!).
+        if (detailed) {
+          final amberTrim = Paint()
+            ..color = const Color(0xFFB87400).withValues(alpha: 0.72)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = (w * 0.16).clamp(3.0, 7.6)
+            ..strokeCap = StrokeCap.butt;
+          final creamBand = Paint()
+            ..color = const Color(0xFFFFFAD0)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = (w * 0.105).clamp(2.0, 5.2)
+            ..strokeCap = StrokeCap.butt;
+          final leftDiag = Path()
+            ..moveTo(w * 0.12, h * 0.04)
+            ..lineTo(w * 0.50, h * 0.48);
+          final rightDiag = Path()
+            ..moveTo(w * 0.88, h * 0.04)
+            ..lineTo(w * 0.50, h * 0.48);
+          canvas.drawPath(leftDiag, amberTrim);
+          canvas.drawPath(rightDiag, amberTrim);
+          canvas.drawPath(leftDiag, creamBand);
+          canvas.drawPath(rightDiag, creamBand);
+        } else {
+          // Clean sunny cream-lemon vertical crest at thumbnail sizes (100% yellow family).
+          canvas.drawRect(
+            Rect.fromLTWH(w * 0.40, 0, w * 0.20, h * 0.48),
+            Paint()..color = const Color(0xFFFFF6B3),
+          );
+        }
+      case PayableToken.pink:
+        // Heal Ball: luminous pearlescent-white upper crescent ribbon (ZERO yellow, clear from red!).
+        final pearlRibbon = Paint()
+          ..color = const Color(0xFFFFF3FB)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = (w * (detailed ? 0.105 : 0.11)).clamp(1.2, 4.6)
+          ..strokeCap = StrokeCap.round;
+        canvas.drawArc(
+          Rect.fromCircle(center: Offset(w * 0.50, h * 0.46), radius: radius * 0.68),
+          -math.pi * 0.80,
+          math.pi * 0.60,
+          false,
+          pearlRibbon,
+        );
+        if (detailed) {
+          // Subtle inner pastel-lavender highlight dot on top crown.
+          canvas.drawCircle(
+            Offset(w * 0.50, h * 0.26),
+            (radius * 0.10).clamp(1.4, 3.0),
+            Paint()..color = const Color(0xFFF3D4FF).withValues(alpha: 0.85),
+          );
+        }
+      case PayableToken.black:
+        // Ultra Ball: deep obsidian charcoal dome (>= 65% dark surface) with sleek iconic gold H-band.
+        final goldPaint = Paint()
+          ..color = const Color(0xFFF4C424)
+          ..style = PaintingStyle.fill;
+        if (detailed) {
+          canvas.drawRect(
+            Rect.fromLTWH(w * 0.25, 0, w * 0.088, h * 0.42),
+            goldPaint,
+          );
+          canvas.drawRect(
+            Rect.fromLTWH(w * 0.662, 0, w * 0.088, h * 0.42),
+            goldPaint,
+          );
+          canvas.drawRect(
+            Rect.fromLTWH(w * 0.25, h * 0.09, w * 0.50, h * 0.085),
+            goldPaint,
+          );
+        } else {
+          // Sleek thin gold crown bar at thumbnail sizes so Ultra Ball reads unmistakably BLACK.
+          canvas.drawRect(
+            Rect.fromLTWH(w * 0.34, h * 0.08, w * 0.32, h * 0.11),
+            goldPaint,
+          );
+        }
+      case PayableToken.master:
+        // Master Ball: twin orchid-violet shoulder pads (stays purple, zero pink clash!) + crisp white "M".
+        if (detailed) {
+          final padPaint = Paint()..color = const Color(0xFFC282F6);
+          canvas.drawOval(
+            Rect.fromCenter(
+              center: Offset(w * 0.20, h * 0.24),
+              width: w * 0.25,
+              height: h * 0.18,
+            ),
+            padPaint,
+          );
+          canvas.drawOval(
+            Rect.fromCenter(
+              center: Offset(w * 0.80, h * 0.24),
+              width: w * 0.25,
+              height: h * 0.18,
+            ),
+            padPaint,
+          );
+        }
+        if (w >= 9.0) {
+          final mStroke = Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = (w * 0.09).clamp(0.95, 2.8)
+            ..strokeCap = StrokeCap.square
+            ..strokeJoin = StrokeJoin.miter;
+          final mPath = Path()
+            ..moveTo(w * 0.36, h * 0.36)
+            ..lineTo(w * 0.36, h * 0.16)
+            ..lineTo(w * 0.50, h * 0.28)
+            ..lineTo(w * 0.64, h * 0.16)
+            ..lineTo(w * 0.64, h * 0.36);
+          canvas.drawPath(mPath, mStroke);
+        }
     }
 
-    // Master Ball retains a clean centered white "M" to distinguish wild tokens at a glance,
-    // including compact 9.5dp Rare/Legendary card cost pips on phones.
-    if (token == PayableToken.master && w >= 9.0) {
-      final mStroke = Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = (w * 0.09).clamp(0.95, 2.8)
-        ..strokeCap = StrokeCap.square
-        ..strokeJoin = StrokeJoin.miter;
-      final mPath = Path()
-        ..moveTo(w * 0.36, h * 0.36)
-        ..lineTo(w * 0.36, h * 0.16)
-        ..lineTo(w * 0.50, h * 0.28)
-        ..lineTo(w * 0.64, h * 0.16)
-        ..lineTo(w * 0.64, h * 0.36);
-      canvas.drawPath(mPath, mStroke);
-    }
-
-    // Crisp square pixel specular block on upper-left shoulder (large non-Master orbs only).
+    // Subtle glossy specular dot on upper-left shoulder (large non-Master orbs only).
     if (detailed && token != PayableToken.master) {
-      final px = (w * 0.11).clamp(2.0, 6.0);
-      canvas.drawRect(
-        Rect.fromCenter(
-          center: Offset(w * 0.30, h * 0.23),
-          width: px,
-          height: px,
-        ),
+      canvas.drawCircle(
+        Offset(w * 0.28, h * 0.20),
+        (radius * 0.095).clamp(1.2, 2.8),
         Paint()..color = Colors.white.withValues(alpha: 0.42),
       );
     }

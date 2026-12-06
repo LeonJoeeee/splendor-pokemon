@@ -848,9 +848,6 @@ class _GameScreenState extends State<GameScreen> {
                 final spaciousH = availH >= 660.0;
                 final gap = tallTablet ? 10.0 : (standardTablet ? 8.0 : 5.0);
 
-                // Keep ball names consistent across tablets (>= 640dp) unless a draft bar is open on short screens.
-                final showBallNames =
-                    tallTablet || (spaciousH && !hasDraftBar);
                 // Match phone UX: hide EvolutionTrackerStrip during modal Evolve/Discard
                 // so there are ZERO duplicate cyan evolution zones & ZERO hidden scroll!
                 final showEvoTracker = viewer != null && !inModalPhase;
@@ -858,13 +855,11 @@ class _GameScreenState extends State<GameScreen> {
                     (tallTablet || (standardTablet && !hasDraftBar)) ? 2 : 1;
 
                 // Estimate fixed zones first, then allocate remaining height into Reserved cards
-                // (up to 194dp on tall 3:2 tablets!) so cards feel physical and the right column
+                // (up to 198dp on tall 3:2 tablets!) so cards feel physical and the right column
                 // balances seamlessly with the full-height left board!
                 final tickerH = spaciousH ? 38.0 : 34.0;
                 final oppH = spaciousH ? 92.0 : 74.0;
-                final bankH = (showBallNames
-                        ? (tallTablet ? 112.0 : 104.0)
-                        : 84.0) +
+                final bankH = (tallTablet ? 90.0 : (spaciousH ? 84.0 : 76.0)) +
                     (hasDraftBar ? 44.0 : 0.0);
                 final evoCount = evoProgress.length;
                 final actualEvoRows = !showEvoTracker
@@ -990,7 +985,6 @@ class _GameScreenState extends State<GameScreen> {
                       controller: c,
                       anchors: _anchors,
                       tabletConsoleMode: true,
-                      showBallNames: showBallNames,
                     ),
 
                     // Gestalt Zone Boundary: crisp divider between Public Info (top)

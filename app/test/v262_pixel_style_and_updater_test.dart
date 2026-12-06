@@ -14,15 +14,19 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:splendor_pokemon/ai/policy.dart';
 import 'package:splendor_pokemon/data/cards.dart';
 import 'package:splendor_pokemon/engine/types.dart';
 import 'package:splendor_pokemon/state/app_updater.dart';
+import 'package:splendor_pokemon/state/solo_controller.dart';
 import 'package:splendor_pokemon/state/storage.dart';
+import 'package:splendor_pokemon/ui/screens/game_screen.dart';
 import 'package:splendor_pokemon/ui/screens/home_screen.dart';
 import 'package:splendor_pokemon/ui/theme.dart';
 import 'package:splendor_pokemon/ui/widgets/card_helpers.dart';
 import 'package:splendor_pokemon/ui/widgets/card_tile.dart';
 import 'package:splendor_pokemon/ui/widgets/pokemon_sprite.dart';
+import 'package:splendor_pokemon/ui/widgets/token_dock.dart';
 
 class _RealHttpOverrides extends HttpOverrides {}
 
@@ -135,8 +139,8 @@ class _FakeAppUpdater extends AppUpdater {
 }
 
 void main() {
-  group('v2.6.2 Unified Pixel-Art Rendering & Enlarged Phone Sprites', () {
-    testWidgets('PokemonSprite uses nearest-neighbor FilterQuality.none and isAntiAlias=false', (tester) async {
+  group('v2.6.2+ Modern Official-Artwork Rendering, Enlarged Phone Sprites & Clean Bank', () {
+    testWidgets('PokemonSprite uses smooth FilterQuality.medium for modern official artwork', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(),
@@ -153,8 +157,47 @@ void main() {
         ),
       );
       final img = tester.widget<Image>(find.byType(Image));
-      expect(img.filterQuality, FilterQuality.none);
-      expect(img.isAntiAlias, isFalse);
+      expect(img.filterQuality, FilterQuality.medium);
+    });
+
+    testWidgets('PublicSupplyBank omits redundant ball-type text labels on tablet and phone', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final game = SoloGameController.createNewSoloGame(
+        playerCount: 4,
+        playerName: '小智',
+        seed: 19,
+      );
+      final ctrl = SoloGameController(
+        initialGame: game,
+        difficulty: AiDifficulty.casual,
+        saveRepo: SoloSaveRepository(_MemFileStore()),
+        aiPaceDelay: const Duration(milliseconds: 50),
+      );
+      addTearDown(ctrl.dispose);
+
+      for (final vp in const [Size(1363, 909), Size(412, 915)]) {
+        tester.view.physicalSize = vp;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey('bank_$vp'),
+            theme: buildAppTheme(),
+            home: GameScreen(controller: ctrl, onExit: () {}),
+          ),
+        );
+        await tester.pump();
+        final bank = find.byType(PublicSupplyBank);
+        expect(bank, findsOneWidget);
+        for (final label in const ['精灵球', '超级球', '高级球', '治愈球', '先机球', '大师·订得']) {
+          expect(
+            find.descendant(of: bank, matching: find.text(label)),
+            findsNothing,
+            reason: 'PublicSupplyBank should omit verbose label "$label" at $vp',
+          );
+        }
+      }
     });
 
     testWidgets('Phone BoardCardTile & SpecialCardTile render crisp enlarged sprites with zero overflow', (tester) async {
