@@ -130,7 +130,7 @@ BoxDecoration retroPanelDecoration({
   Color color = AppPalette.surface,
   Color borderColor = AppPalette.borderSubtle,
   double borderWidth = 1.4,
-  double radius = 8,
+  double radius = 5,
   Color? glowColor,
   double hardShadowOffset = 2.0,
 }) {
@@ -189,21 +189,23 @@ class _FeltGridPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const step = 14.0;
+    // Crisp 12px GBA tabletop pixel weave visible consistently on both phones and large tablets.
+    const step = 12.0;
+    const dotSize = 3.0;
     final dotPaint = Paint()
-      ..color = const Color(0x0CF5F2E6)
+      ..color = const Color(0x16F5F2E6)
       ..style = PaintingStyle.fill;
     final darkPaint = Paint()
-      ..color = const Color(0x10050C09)
+      ..color = const Color(0x1E050C09)
       ..style = PaintingStyle.fill;
     for (double y = 0; y < size.height; y += step) {
       final rowEven = ((y / step).floor()).isEven;
       for (double x = 0; x < size.width; x += step) {
         final colEven = ((x / step).floor()).isEven;
         if (rowEven == colEven) {
-          canvas.drawRect(Rect.fromLTWH(x, y, 2, 2), dotPaint);
+          canvas.drawRect(Rect.fromLTWH(x, y, dotSize, dotSize), dotPaint);
         } else {
-          canvas.drawRect(Rect.fromLTWH(x, y, 2, 2), darkPaint);
+          canvas.drawRect(Rect.fromLTWH(x, y, dotSize, dotSize), darkPaint);
         }
       }
     }
@@ -242,33 +244,33 @@ ThemeData buildAppTheme() {
     cardTheme: CardThemeData(
       color: AppPalette.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: AppPalette.borderSubtle, width: 1.2),
+        borderRadius: BorderRadius.circular(5),
+        side: const BorderSide(color: AppPalette.borderSubtle, width: 1.4),
       ),
       elevation: 0,
     ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: Color(0xFF142A23),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-        side: BorderSide(color: AppPalette.borderSubtle, width: 1.2),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(8)),
+        side: BorderSide(color: AppPalette.borderSubtle, width: 1.4),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        side: const BorderSide(color: AppPalette.borderSubtle, width: 1.3),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+        side: const BorderSide(color: AppPalette.borderSubtle, width: 1.4),
       ),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
         shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
         ),
       ),
     ),

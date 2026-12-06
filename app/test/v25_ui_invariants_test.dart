@@ -265,9 +265,9 @@ void main() {
     );
   });
 
-  group('v2.5.0 No-Scroll Adaptive 2-Row Evolution Matrix', () {
+  group('v2.5.0+ Adaptive 2-Row Horizontally Scrollable Evolution Matrix', () {
     testWidgets(
-      'Renders 6 simultaneous evolvable Pokémon in 2x3 matrix with ZERO horizontal scroll or overflow on tablet and phone',
+      'Renders 6 evolvable Pokémon cleanly: exact 2x3 on tall screens and horizontal scroll on compact 1-row screens with ZERO overflow',
       (tester) async {
         SharedPreferences.setMockInitialValues({});
         final evolvables = allCards.where((c) => c.canEvolve).take(6).toList();
@@ -323,22 +323,23 @@ void main() {
             FlutterError.onError = prevOnError;
           }
           expect(captured, isEmpty, reason: 'Overflow with 6 evos at $vp:\n${captured.join("\n")}');
-          // Tall tablet (1363x909) & standard phone (412x915) show all 6 simultaneously in 2x3;
-          // shorter screens (1024x680, 360x780) cap to 1 row (3 items) + "+3只" pill!
+          // Tall tablet (1363x909) & standard phone (412x915) fit all 6 in exact 2x3 with no scroll;
+          // shorter screens (1024x680, 360x780) show 1x3 + horizontal scroll to reveal the remaining 3!
           if (vp.height >= 850) {
             for (final c in evolvables) {
               expect(find.byKey(Key('evo_track_${c.id}')), findsOneWidget);
             }
+            expect(
+              find.descendant(
+                of: find.byType(EvolutionTrackerStrip),
+                matching: find.byType(Scrollable),
+              ),
+              findsNothing,
+            );
           } else {
-            expect(find.text('+3只'), findsOneWidget);
+            expect(find.byKey(const Key('evo_tracker_scroll')), findsOneWidget);
+            expect(find.text('右滑 +3只'), findsOneWidget);
           }
-          expect(
-            find.descendant(
-              of: find.byType(EvolutionTrackerStrip),
-              matching: find.byType(Scrollable),
-            ),
-            findsNothing,
-          );
         }
       },
     );

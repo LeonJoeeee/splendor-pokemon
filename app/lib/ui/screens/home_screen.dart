@@ -8,15 +8,17 @@ import '../../audio/game_audio.dart';
 import '../../engine/types.dart';
 import '../../net/room_host.dart';
 import '../../state/ai_pace_prefs.dart';
+import '../../state/app_updater.dart';
 import '../../state/game_serialization.dart';
 import '../../state/solo_controller.dart';
 import '../../state/storage.dart';
 import '../animations/table_fx_overlay.dart';
 import '../layout_metrics.dart';
 import '../theme.dart';
-import '../widgets/player_drawers.dart';
 import '../widgets/custom_audio_sheet.dart';
+import '../widgets/player_drawers.dart';
 import '../widgets/pokeball_widget.dart';
+import '../widgets/update_dialog.dart';
 import 'game_screen.dart';
 import 'remote_room_flow.dart';
 import 'room_screens.dart';
@@ -26,6 +28,7 @@ class HomeScreen extends StatefulWidget {
   final SoloSaveRepository saveRepo;
   final AppSettingsStore settingsStore;
   final HostCheckpointStore? hostCheckpointStore;
+  final AppUpdater? appUpdater;
   final Future<void> Function(AppSettings settings)? onHostRemoteRoom;
   final Future<void> Function(AppSettings settings, String invite)?
       onJoinRemoteRoom;
@@ -35,6 +38,7 @@ class HomeScreen extends StatefulWidget {
     required this.saveRepo,
     required this.settingsStore,
     this.hostCheckpointStore,
+    this.appUpdater,
     this.onHostRemoteRoom,
     this.onJoinRemoteRoom,
   });
@@ -47,10 +51,17 @@ class _HomeScreenState extends State<HomeScreen> {
   SoloSaveData? _savedSolo;
   Map<String, dynamic>? _hostCheckpoint;
   AppSettings _settings = const AppSettings();
+  AppVersionInfo _versionInfo = const AppVersionInfo(
+    versionCode: kFallbackAppVersionCode,
+    versionName: kFallbackAppVersionName,
+  );
+  UpdateCheckResult? _availableUpdate;
   bool _loading = true;
 
   HostCheckpointStore get _checkpointStore =>
       widget.hostCheckpointStore ?? HostCheckpointStore(AtomicFileStore());
+
+  AppUpdater get _updater => widget.appUpdater ?? AppUpdater();
 
   @override
   void initState() {
@@ -76,6 +87,46 @@ class _HomeScreenState extends State<HomeScreen> {
       _settings = settings;
       _loading = false;
     });
+    unawaited(_refreshVersionAndCheckUpdate(settings.updateFeedUrl));
+  }
+
+  Future<void> _refreshVersionAndCheckUpdate(String feedUrl) async {
+    final version = await _updater.getCurrentVersion();
+    if (!mounted) return;
+    if (version.versionCode != _versionInfo.versionCode ||
+        version.versionName != _versionInfo.versionName) {
+      setState(() => _versionInfo = version);
+    }
+    if (feedUrl.isNotEmpty) {
+      await _silentCheckUpdate(feedUrl);
+    }
+  }
+
+  Future<void> _silentCheckUpdate(String feedUrl) async {
+    try {
+      final res = await _updater.checkForUpdate(
+        feedUrl,
+        timeout: const Duration(seconds: 3),
+      );
+      if (!mounted) return;
+      if (res.hasUpdate) {
+        setState(() => _availableUpdate = res);
+      } else if (_availableUpdate != null) {
+        setState(() => _availableUpdate = null);
+      }
+    } catch (_) {
+      // Silent background probe: never annoy the user when offline or Tailscale is off.
+    }
+  }
+
+  Future<void> _openUpdateDialog({UpdateCheckResult? preloaded}) async {
+    await showAppUpdateDialog(
+      context: context,
+      updater: _updater,
+      feedUrl: _settings.updateFeedUrl,
+      initialResult: preloaded,
+      onOpenSettings: _openSettingsSheet,
+    );
   }
 
   Future<void> _openHostRoomFlow({Map<String, dynamic>? checkpointData}) async {
@@ -253,6 +304,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openSettingsSheet() async {
     final nameCtrl = TextEditingController(text: _settings.playerName);
     final appIdCtrl = TextEditingController(text: _settings.agoraAppId);
+    final updateUrlCtrl = TextEditingController(text: _settings.updateFeedUrl);
     var haptics = _settings.hapticsEnabled;
 
     await showModalBottomSheet<void>(
@@ -291,6 +343,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   decoration: const InputDecoration(
                     labelText: '声网远程语音/视频 AppID（可选）',
                     helperText: '在 console.shengwang.cn 免费新建“调试模式”项目获取 32 位 AppID',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: updateUrlCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '一键升级源地址（latest.json，可选）',
+                    helperText: '支持 Tailscale 内网或自定义 HTTP(S) 更新清单地址',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -440,11 +501,18 @@ class _HomeScreenState extends State<HomeScreen> {
                           : nameCtrl.text.trim(),
                       hapticsEnabled: haptics,
                       agoraAppId: appIdCtrl.text.trim(),
+                      updateFeedUrl: updateUrlCtrl.text.trim(),
                     );
                     await widget.settingsStore.save(next);
                     if (!ctx.mounted) return;
                     Navigator.of(ctx).pop();
-                    setState(() => _settings = next);
+                    setState(() {
+                      _settings = next;
+                      _availableUpdate = null;
+                    });
+                    if (next.updateFeedUrl.isNotEmpty) {
+                      unawaited(_silentCheckUpdate(next.updateFeedUrl));
+                    }
                   },
                   child: const Text('保存设置'),
                 ),
@@ -456,6 +524,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     nameCtrl.dispose();
     appIdCtrl.dispose();
+    updateUrlCtrl.dispose();
   }
 
   @override
@@ -470,6 +539,21 @@ class _HomeScreenState extends State<HomeScreen> {
                     final landscapeTablet =
                         isLandscapeTabletLayout(box.biggest);
                     final actionCards = <Widget>[
+                      if (_availableUpdate != null &&
+                          _availableUpdate!.hasUpdate) ...[
+                        _ActionCard(
+                          key: const Key('home_update_banner_btn'),
+                          icon: Icons.system_update_rounded,
+                          accent: AppPalette.cyanEvo,
+                          title:
+                              '发现新版本 v${_availableUpdate!.manifest.versionName}',
+                          subtitle: '当前 ${_versionInfo.displayLabel} · 点此通过 Tailscale 一键覆盖升级',
+                          onTap: () => _openUpdateDialog(
+                            preloaded: _availableUpdate,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       if (_hostCheckpoint != null) ...[
                         _ActionCard(
                           key: const Key('resume_host_room_btn'),
@@ -537,30 +621,67 @@ class _HomeScreenState extends State<HomeScreen> {
                             child: OutlinedButton.icon(
                               onPressed: () => showQuickRulesSheet(context),
                               style: OutlinedButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 11,
+                                ),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(5),
                                 ),
                               ),
                               icon: const Icon(Icons.menu_book_rounded,
-                                  size: 18),
-                              label: const Text('规则速查'),
+                                  size: 16),
+                              label: const Text(
+                                '规则速查',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: OutlinedButton.icon(
                               onPressed: _openSettingsSheet,
                               style: OutlinedButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 11,
+                                ),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(5),
                                 ),
                               ),
-                              icon: const Icon(Icons.tune_rounded, size: 18),
-                              label: const Text('偏好设置'),
+                              icon: const Icon(Icons.tune_rounded, size: 16),
+                              label: const Text(
+                                '偏好设置',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const Key('check_update_btn'),
+                              onPressed: () => _openUpdateDialog(),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 11,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.system_update_rounded,
+                                size: 16,
+                              ),
+                              label: const Text(
+                                '检查更新',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                         ],
@@ -612,10 +733,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                         ),
                                       ),
                                       const SizedBox(height: 22),
-                                      const Text(
-                                        'Splendor: Pokémon 非官方非商用同人作品 · 与 Nintendo / Pokémon / Asmodee 无关',
+                                      Text(
+                                        '${_versionInfo.displayLabel} · Splendor: Pokémon 非官方非商用同人作品 · 与 Nintendo / Pokémon / Asmodee 无关',
                                         textAlign: TextAlign.center,
-                                        style: TextStyle(
+                                        style: const TextStyle(
                                           fontSize: 11,
                                           color: Colors.white38,
                                         ),
@@ -681,10 +802,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             const SizedBox(height: 22),
                             ...actionCards,
                             const SizedBox(height: 24),
-                            const Text(
-                              'Splendor: Pokémon 非官方非商用同人作品\n与 Nintendo / Pokémon / Asmodee 无关',
+                            Text(
+                              '${_versionInfo.displayLabel} · Splendor: Pokémon 非官方非商用同人作品\n与 Nintendo / Pokémon / Asmodee 无关',
                               textAlign: TextAlign.center,
-                              style: TextStyle(
+                              style: const TextStyle(
                                 fontSize: 10.5,
                                 color: Colors.white38,
                                 height: 1.4,
@@ -722,14 +843,14 @@ class _ActionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(5),
       child: Container(
         padding: const EdgeInsets.all(15),
         decoration: retroPanelDecoration(
           color: AppPalette.surface.withValues(alpha: 0.94),
           borderColor: accent.withValues(alpha: 0.8),
           borderWidth: 1.7,
-          radius: 10,
+          radius: 5,
           hardShadowOffset: 2.5,
         ),
         child: Row(
@@ -739,7 +860,7 @@ class _ActionCard extends StatelessWidget {
               height: 46,
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(4),
                 border: Border.all(color: accent.withValues(alpha: 0.6)),
               ),
               child: Icon(icon, size: 26, color: accent),
@@ -795,14 +916,14 @@ class _CompactTileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(5),
       child: Container(
         padding: const EdgeInsets.all(13),
         decoration: retroPanelDecoration(
           color: AppPalette.surface.withValues(alpha: 0.92),
           borderColor: accent.withValues(alpha: 0.72),
           borderWidth: 1.5,
-          radius: 10,
+          radius: 5,
           hardShadowOffset: 2.5,
         ),
         child: Column(
@@ -813,7 +934,7 @@ class _CompactTileCard extends StatelessWidget {
               height: 38,
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(7),
+                borderRadius: BorderRadius.circular(4),
                 border: Border.all(color: accent.withValues(alpha: 0.55)),
               ),
               child: Icon(icon, size: 21, color: accent),
@@ -899,7 +1020,8 @@ class _HomeCoverEmblem extends StatelessWidget {
                     width: 96 * s,
                     height: 96 * s,
                     fit: BoxFit.contain,
-                    filterQuality: FilterQuality.medium,
+                    filterQuality: FilterQuality.none,
+                    isAntiAlias: false,
                     errorBuilder: (_, _, _) => Padding(
                       padding: EdgeInsets.only(top: 14 * s, right: 8 * s),
                       child: PokeBallOrb(

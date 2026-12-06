@@ -115,6 +115,7 @@ class AppSettings {
   final bool hapticsEnabled;
   final AiDifficulty defaultDifficulty;
   final String agoraAppId;
+  final String updateFeedUrl;
   final String deviceClientId;
 
   const AppSettings({
@@ -122,6 +123,7 @@ class AppSettings {
     this.hapticsEnabled = true,
     this.defaultDifficulty = AiDifficulty.trainer,
     this.agoraAppId = '',
+    this.updateFeedUrl = '',
     this.deviceClientId = '',
   });
 
@@ -130,6 +132,7 @@ class AppSettings {
     bool? hapticsEnabled,
     AiDifficulty? defaultDifficulty,
     String? agoraAppId,
+    String? updateFeedUrl,
     String? deviceClientId,
   }) =>
       AppSettings(
@@ -137,6 +140,7 @@ class AppSettings {
         hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
         defaultDifficulty: defaultDifficulty ?? this.defaultDifficulty,
         agoraAppId: agoraAppId ?? this.agoraAppId,
+        updateFeedUrl: updateFeedUrl ?? this.updateFeedUrl,
         deviceClientId: deviceClientId ?? this.deviceClientId,
       );
 }
@@ -146,10 +150,15 @@ class AppSettingsStore {
   static const _kHaptics = 'pref_haptics';
   static const _kDiff = 'pref_ai_difficulty';
   static const _kAgoraAppId = 'pref_agora_app_id';
+  static const _kUpdateFeedUrl = 'pref_update_feed_url';
   static const _kClientId = 'pref_device_client_id';
 
   static const String _buildAgoraAppId =
       String.fromEnvironment('AGORA_APP_ID', defaultValue: '');
+  static const String _buildUpdateFeedUrl =
+      String.fromEnvironment('APP_UPDATE_URL', defaultValue: '');
+
+  static String get buildUpdateFeedUrl => _buildUpdateFeedUrl;
 
   static String _generateDeviceClientId() {
     final r = Random.secure();
@@ -160,6 +169,7 @@ class AppSettingsStore {
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedAppId = prefs.getString(_kAgoraAppId) ?? '';
+      final savedUpdateUrl = prefs.getString(_kUpdateFeedUrl) ?? '';
       var cid = prefs.getString(_kClientId) ?? '';
       if (cid.isEmpty) {
         cid = _generateDeviceClientId();
@@ -170,11 +180,15 @@ class AppSettingsStore {
         hapticsEnabled: prefs.getBool(_kHaptics) ?? true,
         defaultDifficulty: AiDifficulty.fromName(prefs.getString(_kDiff)),
         agoraAppId: savedAppId.isNotEmpty ? savedAppId : _buildAgoraAppId,
+        updateFeedUrl: savedUpdateUrl.isNotEmpty
+            ? savedUpdateUrl
+            : _buildUpdateFeedUrl,
         deviceClientId: cid,
       );
     } catch (_) {
       return AppSettings(
         agoraAppId: _buildAgoraAppId,
+        updateFeedUrl: _buildUpdateFeedUrl,
         deviceClientId: _generateDeviceClientId(),
       );
     }
@@ -187,6 +201,7 @@ class AppSettingsStore {
       await prefs.setBool(_kHaptics, s.hapticsEnabled);
       await prefs.setString(_kDiff, s.defaultDifficulty.name);
       await prefs.setString(_kAgoraAppId, s.agoraAppId);
+      await prefs.setString(_kUpdateFeedUrl, s.updateFeedUrl);
       if (s.deviceClientId.isNotEmpty) {
         await prefs.setString(_kClientId, s.deviceClientId);
       }

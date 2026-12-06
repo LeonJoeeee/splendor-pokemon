@@ -76,16 +76,39 @@ class EvolutionProgressItem {
     required this.reservedTarget,
   });
 
+  /// True when the next evolution target is currently available on the face-up
+  /// board or in the viewer's reserved hand (subject to `evolveFromReserved`).
+  bool get hasAvailableTarget => boardTarget != null || reservedTarget != null;
+
   /// True when discounts are met AND the evolution target is currently available
   /// on the face-up board or in the viewer's reserved hand (free evolve ready!).
-  bool get readyNow => bonusesMet && (boardTarget != null || reservedTarget != null);
+  bool get readyNow => bonusesMet && hasAvailableTarget;
+
+  /// True when the evolution target is already visible on the board or in the
+  /// viewer's reserved hand, and only 1 to 2 permanent discounts are still missing.
+  bool get isAlmostReady =>
+      hasAvailableTarget && !bonusesMet && missingCount <= 2;
+
+  /// 4-tier strategic priority for the Evolution Tracker:
+  /// - 0: Ready right now (`readyNow`: bonuses met + target on board/reserved).
+  /// - 1: Actionable soon (`isAlmostReady`: target on board/reserved + missing 1..2).
+  /// - 2: Bonuses already met, passively waiting for target to flip from deck.
+  /// - 3: Remaining items still collecting discounts (or distant board targets).
+  int get priorityTier {
+    if (readyNow) return 0;
+    if (isAlmostReady) return 1;
+    if (bonusesMet) return 2;
+    return 3;
+  }
 
   CardDef? get availableTarget => boardTarget ?? reservedTarget;
 
   bool get availableOnBoard => boardTarget != null;
 
+  int get effectiveTargetPoints => (availableTarget ?? targetSample).points;
+
   /// Net VP gain from evolving (evolution replaces `ownedCard` with `availableTarget` or `targetSample`).
-  int get netVpGain => (availableTarget ?? targetSample).points - ownedCard.points;
+  int get netVpGain => effectiveTargetPoints - ownedCard.points;
 }
 
 /// Builds the filtered, priority-sorted list of ONLY evolvable Pokémon currently
@@ -143,20 +166,77 @@ List<EvolutionProgressItem> buildEvolutionProgress(
   }
 
   items.sort((a, b) {
-    // 1. Immediately evolvable (bonuses met + target on board/reserved) first.
-    if (a.readyNow != b.readyNow) return a.readyNow ? -1 : 1;
-    // 2. Bonuses met (waiting for target to appear) second.
-    if (a.bonusesMet != b.bonusesMet) return a.bonusesMet ? -1 : 1;
-    // 3. Closest to completion (fewest missing permanent bonuses) third.
+    // 1. 4-tier strategic priority:
+    //    0 = readyNow (bonuses met + target on board/reserved)
+    //    1 = isAlmostReady (target on board/reserved + missing 1..2 discounts)
+    //    2 = bonusesMet (waiting for target to flip from deck)
+    //    3 = remaining (still collecting discounts / distant board targets)
+    final cTier = a.priorityTier.compareTo(b.priorityTier);
+    if (cTier != 0) return cTier;
+
+    // 2. Within same tier, fewest missing discounts first (e.g. missing 1 before 2).
     final cMiss = a.missingCount.compareTo(b.missingCount);
     if (cMiss != 0) return cMiss;
-    // 4. Higher net VP gain first, then higher target VP.
+
+    // 3. When tied on missing count (e.g. Tier 3 missing 3), visible target first.
+    if (a.hasAvailableTarget != b.hasAvailableTarget) {
+      return a.hasAvailableTarget ? -1 : 1;
+    }
+
+    // 4. Higher net VP gain first, then higher effective target VP.
     final cNet = b.netVpGain.compareTo(a.netVpGain);
     if (cNet != 0) return cNet;
-    return b.targetSample.points.compareTo(a.targetSample.points);
+    final cPts = b.effectiveTargetPoints.compareTo(a.effectiveTargetPoints);
+    if (cPts != 0) return cPts;
+
+    // 5. On full tie with available targets, contested board target before reserved.
+    if (a.availableOnBoard != b.availableOnBoard) {
+      return a.availableOnBoard ? -1 : 1;
+    }
+    return a.ownedCard.id.compareTo(b.ownedCard.id);
   });
 
   return items;
+}
+
+/// Packs priority-sorted evolution items into vertical columns for the adaptive
+/// 1-to-2-row horizontally scrollable Evolution Tracker matrix.
+///
+/// - In 1-row mode: each item occupies its own column left-to-right (`[0], [1], ...`).
+/// - In 2-row mode: the initial visible grid (`visibleCols * 2`, e.g., 2x2 or 2x3)
+///   is filled row-major so top priorities read naturally across the top row first
+///   (`#0, #1, #2` above `#3, #4, #5`), while any additional overflow items
+///   (`#6, #7, ...`) pack cleanly into stacked 2-card columns to the right.
+List<List<EvolutionProgressItem?>> packEvolutionColumns(
+  List<EvolutionProgressItem> items, {
+  required int rows,
+  required int visibleCols,
+}) {
+  if (items.isEmpty) return const [];
+  final safeRows = math.max(1, math.min(2, rows));
+  if (safeRows == 1) {
+    return [for (final item in items) [item]];
+  }
+
+  final safeVisibleCols = math.max(1, visibleCols);
+  final firstPageCount = math.min(items.length, safeVisibleCols * 2);
+  final firstPageCols = math.min(safeVisibleCols, firstPageCount);
+  final columns = <List<EvolutionProgressItem?>>[];
+
+  for (var c = 0; c < firstPageCols; c++) {
+    final top = items[c];
+    final bottomIdx = c + firstPageCols;
+    final bottom = bottomIdx < firstPageCount ? items[bottomIdx] : null;
+    columns.add([top, bottom]);
+  }
+
+  for (var idx = firstPageCount; idx < items.length; idx += 2) {
+    final top = items[idx];
+    final bottom = (idx + 1) < items.length ? items[idx + 1] : null;
+    columns.add([top, bottom]);
+  }
+
+  return columns;
 }
 
 /// Returns non-zero card costs ordered identically across board tiles, reserved

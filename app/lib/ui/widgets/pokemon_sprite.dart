@@ -27,7 +27,8 @@ class PokemonSprite extends StatelessWidget {
       width: size,
       height: size,
       fit: BoxFit.contain,
-      filterQuality: FilterQuality.medium,
+      filterQuality: FilterQuality.none,
+      isAntiAlias: false,
       errorBuilder: (context, error, stack) => Container(
         width: size,
         height: size,
