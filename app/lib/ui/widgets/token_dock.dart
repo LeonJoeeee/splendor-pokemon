@@ -13,11 +13,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../audio/game_audio.dart';
-import '../../data/cards.dart';
 import '../../engine/engine.dart';
 import '../../state/game_session.dart';
 import '../animations/table_fx_overlay.dart';
 import '../theme.dart';
+import 'card_helpers.dart';
 import 'pokeball_widget.dart';
 import 'pokemon_sprite.dart';
 
@@ -454,7 +454,7 @@ class BottomTrainerDock extends StatelessWidget {
             },
           );
         } else if (inEvolveMode) {
-          final evos = legalEvolutions(game, viewer);
+          final evos = buildEvolutionOptionDisplays(game, viewer);
           phaseStrip = _EvolutionStrip(
             evolutions: evos,
             onEvolve: (e) {
@@ -623,7 +623,7 @@ class _DiscardBanner extends StatelessWidget {
 }
 
 class _EvolutionStrip extends StatelessWidget {
-  final List<EvolveAction> evolutions;
+  final List<EvolutionOptionDisplay> evolutions;
   final void Function(EvolveAction) onEvolve;
   final VoidCallback onSkip;
 
@@ -633,19 +633,139 @@ class _EvolutionStrip extends StatelessWidget {
     required this.onSkip,
   });
 
-  Widget _buildEvoButton(EvolveAction evo, int idx, {required bool fullWidth}) {
-    final fromCard = cardById[evo.fromCardId]!;
-    final toCard = cardById[evo.toCardId]!;
-    final netGain = toCard.points - fromCard.points;
+  Widget _buildSubtitle(EvolutionOptionDisplay opt, {required bool fullWidth}) {
+    final fromCard = opt.fromCard;
+    final toCard = opt.toCard;
+    if (opt.duplicateTag == null) {
+      return Text(
+        '${fromCard.nameZh} → ${opt.locationLabel}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: fullWidth ? 9.5 : 9.0,
+          fontWeight: FontWeight.w700,
+          color: AppPalette.cyanEvo,
+          height: 1.1,
+        ),
+      );
+    }
+
+    // Duplicate same-species target: show exact board/reserved location + card cost
+    // pips (the unique differentiator between two identical-name Lv2 cards).
+    final costs = sortedCardCosts(toCard);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '${opt.locationLabel} ·',
+          style: const TextStyle(
+            fontSize: 9.0,
+            fontWeight: FontWeight.w800,
+            color: AppPalette.cyanEvo,
+            height: 1.1,
+          ),
+        ),
+        const SizedBox(width: 3),
+        for (var i = 0; i < costs.length; i++) ...[
+          if (i > 0) const SizedBox(width: 4),
+          MiniBallIcon(token: costs[i].$1, size: 10.0),
+          const SizedBox(width: 1.5),
+          Text(
+            '${costs[i].$2}',
+            style: const TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w900,
+              color: AppPalette.cardFace,
+              height: 1.05,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildEvoButton(
+    EvolutionOptionDisplay opt,
+    int idx, {
+    required bool fullWidth,
+  }) {
+    final fromCard = opt.fromCard;
+    final toCard = opt.toCard;
+    final netGain = opt.netVpGain;
     final gainTag = netGain > 0 ? ' (净+$netGain分)' : '';
+    final dupTag = opt.duplicateTag;
+    final ctaText = dupTag != null ? '选$dupTag' : '进化';
+
+    final titleRow = Row(
+      mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
+      children: [
+        if (dupTag != null) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1),
+            decoration: BoxDecoration(
+              color: AppPalette.gold,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: AppPalette.inkDark, width: 0.9),
+            ),
+            child: Text(
+              dupTag,
+              style: const TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w900,
+                color: AppPalette.inkDark,
+                height: 1.0,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
+        if (fullWidth)
+          Expanded(
+            child: Text(
+              '${toCard.nameZh}$gainTag',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+                height: 1.1,
+              ),
+            ),
+          )
+        else
+          Text(
+            '${toCard.nameZh}$gainTag',
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w900,
+              color: Colors.white,
+              height: 1.1,
+            ),
+          ),
+      ],
+    );
+
+    final infoColumn = Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        titleRow,
+        const SizedBox(height: 2.5),
+        _buildSubtitle(opt, fullWidth: fullWidth),
+      ],
+    );
 
     return GestureDetector(
       key: Key('evolve_btn_$idx'),
       behavior: HitTestBehavior.opaque,
-      onTap: () => onEvolve(evo),
+      onTap: () => onEvolve(opt.action),
       child: Container(
-        height: 48,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        height: 50,
+        padding: EdgeInsets.symmetric(
+          horizontal: fullWidth ? 10 : 8,
+          vertical: 4,
+        ),
         decoration: BoxDecoration(
           color: AppPalette.cyanEvo.withValues(alpha: 0.22),
           borderRadius: BorderRadius.circular(8),
@@ -661,13 +781,13 @@ class _EvolutionStrip extends StatelessWidget {
               dexId: fromCard.dexId,
               nameZh: fromCard.nameZh,
               accentColor: fromCard.bonus,
-              size: 30,
+              size: fullWidth ? 30 : 25,
             ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 4),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: fullWidth ? 4 : 2.5),
               child: Icon(
                 Icons.arrow_forward_rounded,
-                size: 15,
+                size: fullWidth ? 15 : 13,
                 color: AppPalette.gold,
               ),
             ),
@@ -675,83 +795,30 @@ class _EvolutionStrip extends StatelessWidget {
               dexId: toCard.dexId,
               nameZh: toCard.nameZh,
               accentColor: toCard.bonus,
-              size: 32,
+              size: fullWidth ? 32 : 27,
             ),
-            const SizedBox(width: 7),
-            if (fullWidth)
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${toCard.nameZh}$gainTag',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w900,
-                        color: Colors.white,
-                        height: 1.1,
-                      ),
-                    ),
-                    Text(
-                      '${fromCard.nameZh} → 免费替换进化',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 9.5,
-                        color: AppPalette.cyanEvo,
-                        height: 1.1,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${toCard.nameZh}$gainTag',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.white,
-                      height: 1.1,
-                    ),
-                  ),
-                  Text(
-                    '${fromCard.nameZh} → 免费替换进化',
-                    style: const TextStyle(
-                      fontSize: 9,
-                      color: AppPalette.cyanEvo,
-                      height: 1.1,
-                    ),
-                  ),
-                ],
-              ),
-            const SizedBox(width: 8),
+            SizedBox(width: fullWidth ? 7 : 5.5),
+            if (fullWidth) Expanded(child: infoColumn) else infoColumn,
+            SizedBox(width: fullWidth ? 8 : 6),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
               decoration: BoxDecoration(
-                color: AppPalette.cyanEvo,
+                color: dupTag != null ? AppPalette.gold : AppPalette.cyanEvo,
                 borderRadius: BorderRadius.circular(5),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '进化',
-                    style: TextStyle(
+                    ctaText,
+                    style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w900,
                       color: AppPalette.inkDark,
                       height: 1.0,
                     ),
                   ),
-                  Icon(
+                  const Icon(
                     Icons.chevron_right_rounded,
                     size: 14,
                     color: AppPalette.inkDark,
@@ -767,6 +834,13 @@ class _EvolutionStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasDuplicateSpecies = evolutions.any((e) => e.duplicateTag != null);
+    final headerText = hasDuplicateSpecies
+        ? '免费进化就绪（同名卡已标 A/B，按位置与费用区分）'
+        : evolutions.length > 1
+            ? '免费进化就绪（共 ${evolutions.length} 项可选，不花球）'
+            : '免费进化就绪！（回合末，不花宝可梦球）';
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: retroPanelDecoration(
@@ -789,12 +863,12 @@ class _EvolutionStrip extends StatelessWidget {
                 color: AppPalette.cyanEvo,
               ),
               const SizedBox(width: 5),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  '免费进化就绪！（回合末，不花宝可梦球）',
+                  headerText,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w900,
                     color: AppPalette.cyanEvo,
@@ -830,7 +904,7 @@ class _EvolutionStrip extends StatelessWidget {
             _buildEvoButton(evolutions.first, 0, fullWidth: true)
           else
             SizedBox(
-              height: 48,
+              height: 50,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: evolutions.length,

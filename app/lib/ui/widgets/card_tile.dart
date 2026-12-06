@@ -21,6 +21,7 @@ class BoardCardTile extends StatelessWidget {
   final bool affordable;
   final CardBuyStatus? buyStatus;
   final bool isEvolutionTarget;
+  final String? evolutionBadgeText;
   final bool suppressEvoMetHighlight;
   final bool dimmed;
   final ColorVector? viewerBonuses;
@@ -32,6 +33,7 @@ class BoardCardTile extends StatelessWidget {
     required this.affordable,
     this.buyStatus,
     required this.isEvolutionTarget,
+    this.evolutionBadgeText,
     this.suppressEvoMetHighlight = false,
     this.dimmed = false,
     this.viewerBonuses,
@@ -41,19 +43,6 @@ class BoardCardTile extends StatelessWidget {
   CardBuyStatus get _effectiveBuyStatus {
     if (buyStatus != null) return buyStatus!;
     return affordable ? CardBuyStatus.direct : CardBuyStatus.unavailable;
-  }
-
-  List<(PayableToken, int)> _sortedCosts() {
-    final items = <(PayableToken, int)>[];
-    for (final c in colorOrder) {
-      final n = card.cost.ofColor(c);
-      if (n > 0) items.add((PayableToken.fromBallColor(c), n));
-    }
-    items.sort((a, b) => b.$2.compareTo(a.$2));
-    if (card.cost.master > 0) {
-      items.add((PayableToken.master, card.cost.master));
-    }
-    return items;
   }
 
   @override
@@ -78,7 +67,7 @@ class BoardCardTile extends StatelessWidget {
       borderColor = AppPalette.cyanEvo;
       borderWidth = 2.4;
       glowColor = AppPalette.cyanEvo;
-      actionBadgeText = '进化↑';
+      actionBadgeText = evolutionBadgeText ?? '进化↑';
       actionBadgeBg = AppPalette.cyanEvo;
       actionBadgeFg = AppPalette.inkDark;
     } else if (status == CardBuyStatus.direct) {
@@ -104,7 +93,7 @@ class BoardCardTile extends StatelessWidget {
       actionBadgeFg = null;
     }
 
-    final costs = _sortedCosts();
+    final costs = sortedCardCosts(card);
 
     final cardWidget = GestureDetector(
       onTap: onTap,

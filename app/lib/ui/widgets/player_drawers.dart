@@ -13,6 +13,7 @@ Future<void> showReservedSheet({
   required PlayerState player,
   required bool canActNow,
   Set<String> evolutionTargetIds = const {},
+  Map<String, String> evolutionBadgeLabels = const {},
   required void Function(CardDef card) onTapCard,
 }) {
   return showModalBottomSheet<void>(
@@ -65,7 +66,10 @@ Future<void> showReservedSheet({
                               ? evaluateCardBuyStatus(player, player.reserved[i])
                               : CardBuyStatus.unavailable,
                           isEvolutionTarget:
-                              evolutionTargetIds.contains(player.reserved[i].id),
+                              evolutionBadgeLabels.containsKey(player.reserved[i].id) ||
+                                  evolutionTargetIds.contains(player.reserved[i].id),
+                          evolutionBadgeText:
+                              evolutionBadgeLabels[player.reserved[i].id],
                           viewerBonuses: player.bonuses,
                           onTap: () {
                             Navigator.of(ctx).pop();

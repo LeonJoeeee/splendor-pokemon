@@ -1,4 +1,5 @@
-// Authentic 6-Pokéball custom painter (Poké / Great / Quick / Heal / Ultra / Master),
+// Clean high-contrast 6-Pokéball custom painter (uniform single-color upper dome
+// for instant thumbnail legibility; Master Ball retains crisp white "M"),
 // compact MiniBallIcon for cards/trackers, and crisp retro CostPip / BonusBadge widgets.
 import 'dart:math' as math;
 
@@ -167,7 +168,7 @@ class MiniBallIcon extends StatelessWidget {
       painter: _PokeBallPainter(
         token: token,
         selected: false,
-        detailed: size >= 13,
+        detailed: size >= 20,
       ),
     );
     if (!withHalo) return painted;
@@ -207,177 +208,65 @@ class _PokeBallPainter extends CustomPainter {
     canvas.save();
     canvas.clipPath(Path()..addOval(rect));
 
-    // Bottom hemisphere (ivory parchment for most balls; blush-pink for Heal Ball).
-    final bottomColor = token == PayableToken.pink
-        ? const Color(0xFFFDE4F0)
-        : const Color(0xFFF5F1E6);
+    // Uniform ivory parchment bottom hemisphere for crisp top/bottom contrast.
     canvas.drawRect(
       Rect.fromLTWH(0, h * 0.50, w, h * 0.52),
-      Paint()..color = bottomColor,
+      Paint()..color = const Color(0xFFF5F1E6),
     );
 
-    // Top hemisphere base fill with crisp retro shading.
-    final topPaint = Paint()
-      ..shader = RadialGradient(
+    // Uniform single-color upper hemisphere per ball type (no cross-color stripes
+    // or dots that visually blur together at small thumbnail sizes).
+    final (Color topLight, Color topPrimary) = switch (token) {
+      PayableToken.red => (vis.light, vis.primary),
+      PayableToken.blue => (vis.light, vis.primary),
+      PayableToken.yellow => (const Color(0xFFFFE55C), const Color(0xFFE8B015)),
+      PayableToken.pink => (const Color(0xFFFF9ECE), const Color(0xFFE05A9E)),
+      PayableToken.black => (const Color(0xFF3A4352), const Color(0xFF1B2029)),
+      PayableToken.master => (const Color(0xFF9F6BE8), const Color(0xFF6E35B8)),
+    };
+
+    final topPaint = Paint();
+    if (detailed) {
+      topPaint.shader = RadialGradient(
         center: const Alignment(-0.32, -0.45),
         radius: 0.92,
-        colors: [vis.light, vis.primary],
+        colors: [topLight, topPrimary],
       ).createShader(rect);
+    } else {
+      // Flat vivid single-hue fill at thumbnail sizes (< 20px) for razor-sharp legibility.
+      topPaint.color = token == PayableToken.yellow
+          ? const Color(0xFFF2C21A)
+          : topPrimary;
+    }
     canvas.drawRect(
       Rect.fromLTWH(0, 0, w, h * 0.52),
       topPaint,
     );
 
-    // Authentic distinctive markings per Pokéball species (matching physical cards).
-    switch (token) {
-      case PayableToken.red:
-        // Classic Poké Ball: glossy crimson dome + crisp highlight dot.
-        break;
-      case PayableToken.blue:
-        // Great Ball: twin angled crimson wing stripes on left & right shoulders.
-        final stripe = Paint()
-          ..color = const Color(0xFFE03A3E)
-          ..style = PaintingStyle.fill;
-        final leftWing = Path()
-          ..moveTo(w * 0.04, h * 0.24)
-          ..lineTo(w * 0.34, h * 0.08)
-          ..lineTo(w * 0.40, h * 0.20)
-          ..lineTo(w * 0.12, h * 0.37)
-          ..close();
-        final rightWing = Path()
-          ..moveTo(w * 0.96, h * 0.24)
-          ..lineTo(w * 0.66, h * 0.08)
-          ..lineTo(w * 0.60, h * 0.20)
-          ..lineTo(w * 0.88, h * 0.37)
-          ..close();
-        canvas.drawPath(leftWing, stripe);
-        canvas.drawPath(rightWing, stripe);
-      case PayableToken.yellow:
-        // Quick Ball: dominant sunny-yellow dome with subtle azure side accents
-        // so yellow stays 100% distinct from dark Ultra Ball even at 10px card size.
-        if (detailed) {
-          final azure = Paint()..color = const Color(0xFF2B7CE9);
-          canvas.drawOval(
-            Rect.fromCenter(
-              center: Offset(w * 0.13, h * 0.35),
-              width: w * 0.22,
-              height: h * 0.22,
-            ),
-            azure,
-          );
-          canvas.drawOval(
-            Rect.fromCenter(
-              center: Offset(w * 0.87, h * 0.35),
-              width: w * 0.22,
-              height: h * 0.22,
-            ),
-            azure,
-          );
-          canvas.drawRect(
-            Rect.fromLTWH(w * 0.38, 0, w * 0.24, h * 0.50),
-            Paint()..color = const Color(0xFFFFE14D),
-          );
-        } else {
-          // Ultra-crisp sunny yellow fill for tiny 9–12px cost/evo icons.
-          canvas.drawRect(
-            Rect.fromLTWH(0, 0, w, h * 0.52),
-            Paint()..color = const Color(0xFFF6C61E),
-          );
-          canvas.drawCircle(
-            Offset(w * 0.16, h * 0.34),
-            w * 0.10,
-            Paint()..color = const Color(0xFF2B7CE9),
-          );
-          canvas.drawCircle(
-            Offset(w * 0.84, h * 0.34),
-            w * 0.10,
-            Paint()..color = const Color(0xFF2B7CE9),
-          );
-        }
-      case PayableToken.pink:
-        // Heal Ball: warm pastel-pink dome with golden-yellow upper crest arc.
-        final goldArc = Paint()
-          ..color = const Color(0xFFF8D24C)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = (w * 0.12).clamp(1.3, 4.8);
-        canvas.drawArc(
-          Rect.fromCircle(center: Offset(w * 0.5, h * 0.48), radius: radius * 0.72),
-          -math.pi * 0.82,
-          math.pi * 0.64,
-          false,
-          goldArc,
-        );
-      case PayableToken.black:
-        // Ultra Ball: deep obsidian charcoal dome with sleek golden U/H arch.
-        canvas.drawRect(
-          Rect.fromLTWH(0, 0, w, h * 0.52),
-          Paint()..color = const Color(0xFF1F252F),
-        );
-        final goldPaint = Paint()
-          ..color = const Color(0xFFF2C220)
-          ..style = PaintingStyle.fill;
-        if (detailed) {
-          canvas.drawRect(
-            Rect.fromLTWH(w * 0.24, 0, w * 0.13, h * 0.45),
-            goldPaint,
-          );
-          canvas.drawRect(
-            Rect.fromLTWH(w * 0.63, 0, w * 0.13, h * 0.45),
-            goldPaint,
-          );
-          canvas.drawRect(
-            Rect.fromLTWH(w * 0.24, h * 0.10, w * 0.52, h * 0.12),
-            goldPaint,
-          );
-        } else {
-          // Subtle sleek gold cap at tiny sizes so Ultra Ball reads unmistakably BLACK.
-          canvas.drawRect(
-            Rect.fromLTWH(w * 0.33, h * 0.08, w * 0.34, h * 0.14),
-            goldPaint,
-          );
-        }
-      case PayableToken.master:
-        // Master Ball: twin rose-magenta bumps + white pixel "M" on larger orbs.
-        final accent = Paint()..color = const Color(0xFFEA5BB8);
-        canvas.drawOval(
-          Rect.fromCenter(
-            center: Offset(w * 0.21, h * 0.24),
-            width: w * 0.27,
-            height: h * 0.19,
-          ),
-          accent,
-        );
-        canvas.drawOval(
-          Rect.fromCenter(
-            center: Offset(w * 0.79, h * 0.24),
-            width: w * 0.27,
-            height: h * 0.19,
-          ),
-          accent,
-        );
-        if (detailed) {
-          final mStroke = Paint()
-            ..color = Colors.white
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = (w * 0.075).clamp(1.2, 2.8)
-            ..strokeCap = StrokeCap.square
-            ..strokeJoin = StrokeJoin.miter;
-          final mPath = Path()
-            ..moveTo(w * 0.37, h * 0.36)
-            ..lineTo(w * 0.37, h * 0.16)
-            ..lineTo(w * 0.50, h * 0.28)
-            ..lineTo(w * 0.63, h * 0.16)
-            ..lineTo(w * 0.63, h * 0.36);
-          canvas.drawPath(mPath, mStroke);
-        }
+    // Master Ball retains a clean centered white "M" to distinguish wild tokens at a glance,
+    // including compact 9.5dp Rare/Legendary card cost pips on phones.
+    if (token == PayableToken.master && w >= 9.0) {
+      final mStroke = Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (w * 0.09).clamp(0.95, 2.8)
+        ..strokeCap = StrokeCap.square
+        ..strokeJoin = StrokeJoin.miter;
+      final mPath = Path()
+        ..moveTo(w * 0.36, h * 0.36)
+        ..lineTo(w * 0.36, h * 0.16)
+        ..lineTo(w * 0.50, h * 0.28)
+        ..lineTo(w * 0.64, h * 0.16)
+        ..lineTo(w * 0.64, h * 0.36);
+      canvas.drawPath(mPath, mStroke);
     }
 
-    // Subtle crisp pixel specular dot on upper-left shoulder.
-    if (detailed) {
+    // Subtle crisp pixel specular dot on upper-left shoulder (large non-Master orbs only).
+    if (detailed && token != PayableToken.master) {
       canvas.drawCircle(
         Offset(w * 0.30, h * 0.22),
         (radius * 0.11).clamp(1.0, 3.2),
-        Paint()..color = Colors.white.withValues(alpha: 0.42),
+        Paint()..color = Colors.white.withValues(alpha: 0.38),
       );
     }
 

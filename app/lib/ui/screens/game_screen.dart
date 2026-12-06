@@ -176,13 +176,12 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
-  Set<String> _evolutionTargetIds(GameState game, PlayerState? viewer) {
+  Map<String, String> _evolutionTargetBadges(
+    GameState game,
+    PlayerState? viewer,
+  ) {
     if (viewer == null || (c.isMyTurn && game.awaitingDiscard)) return const {};
-    final ids = <String>{};
-    for (final evo in legalEvolutions(game, viewer)) {
-      ids.add(evo.toCardId);
-    }
-    return ids;
+    return buildEvolutionTargetBadges(game, viewer);
   }
 
   void _openCardSheet(CardDef card, {required bool fromReserved}) {
@@ -553,7 +552,7 @@ class _GameScreenState extends State<GameScreen> {
         final game = c.game;
         final viewer =
             c.viewerIndex != null ? game.players[c.viewerIndex!] : null;
-        final evoTargets = _evolutionTargetIds(game, viewer);
+        final evoTargetBadges = _evolutionTargetBadges(game, viewer);
         final evoProgress = viewer != null
             ? buildEvolutionProgress(game, viewer)
             : const <EvolutionProgressItem>[];
@@ -579,7 +578,7 @@ class _GameScreenState extends State<GameScreen> {
                           context: context,
                           game: game,
                           viewer: viewer,
-                          evoTargets: evoTargets,
+                          evoTargetBadges: evoTargetBadges,
                           evoProgress: evoProgress,
                           canReserve: canReserve,
                         );
@@ -588,7 +587,7 @@ class _GameScreenState extends State<GameScreen> {
                         context: context,
                         game: game,
                         viewer: viewer,
-                        evoTargets: evoTargets,
+                        evoTargetBadges: evoTargetBadges,
                         evoProgress: evoProgress,
                         canReserve: canReserve,
                       );
@@ -918,7 +917,7 @@ class _GameScreenState extends State<GameScreen> {
     required BuildContext context,
     required GameState game,
     required PlayerState? viewer,
-    required Set<String> evoTargets,
+    required Map<String, String> evoTargetBadges,
     required List<EvolutionProgressItem> evoProgress,
     required bool canReserve,
   }) {
@@ -969,7 +968,7 @@ class _GameScreenState extends State<GameScreen> {
                           deckRemaining:
                               c.deckRemaining(PileKey.fromStage(stage)),
                           viewer: viewer,
-                          evoTargets: evoTargets,
+                          evoTargetBadges: evoTargetBadges,
                           suppressBuyHighlight: suppressBuyHighlight,
                           canReserveDeck: canReserve,
                           anchors: _anchors,
@@ -1215,7 +1214,7 @@ class _GameScreenState extends State<GameScreen> {
                           key: _anchors.keyFor('my_reserved_tray'),
                           child: _InlineReservedPanel(
                             player: viewer,
-                            evolutionTargetIds: evoTargets,
+                            evolutionBadgeLabels: evoTargetBadges,
                             suppressBuyHighlight: suppressBuyHighlight,
                             phaseSubtitle: hasDiscardBanner
                                 ? '请先在下方弃回多余手球'
@@ -1248,7 +1247,7 @@ class _GameScreenState extends State<GameScreen> {
                           canActNow: c.isMyTurn &&
                               !game.awaitingDiscard &&
                               !game.awaitingEvolve,
-                          evolutionTargetIds: evoTargets,
+                          evolutionBadgeLabels: evoTargetBadges,
                           onTapCard: (card) =>
                               _openCardSheet(card, fromReserved: true),
                         );
@@ -1282,7 +1281,7 @@ class _GameScreenState extends State<GameScreen> {
     required BuildContext context,
     required GameState game,
     required PlayerState? viewer,
-    required Set<String> evoTargets,
+    required Map<String, String> evoTargetBadges,
     required List<EvolutionProgressItem> evoProgress,
     required bool canReserve,
   }) {
@@ -1424,7 +1423,7 @@ class _GameScreenState extends State<GameScreen> {
                                 deckRemaining:
                                     c.deckRemaining(PileKey.fromStage(stage)),
                                 viewer: viewer,
-                                evoTargets: evoTargets,
+                                evoTargetBadges: evoTargetBadges,
                                 suppressBuyHighlight: suppressBuyHighlight,
                                 canReserveDeck: canReserve,
                                 anchors: _anchors,
@@ -1485,7 +1484,7 @@ class _GameScreenState extends State<GameScreen> {
               canActNow: c.isMyTurn &&
                   !game.awaitingDiscard &&
                   !game.awaitingEvolve,
-              evolutionTargetIds: evoTargets,
+              evolutionBadgeLabels: evoTargetBadges,
               onTapCard: (card) => _openCardSheet(card, fromReserved: true),
             );
           },
@@ -1736,7 +1735,7 @@ class _PhoneQuickBtn extends StatelessWidget {
 /// header so it NEVER covers Pokémon faces!).
 class _InlineReservedPanel extends StatelessWidget {
   final PlayerState player;
-  final Set<String> evolutionTargetIds;
+  final Map<String, String> evolutionBadgeLabels;
   final bool suppressBuyHighlight;
   final String? phaseSubtitle;
   final double slotHeight;
@@ -1746,7 +1745,7 @@ class _InlineReservedPanel extends StatelessWidget {
 
   const _InlineReservedPanel({
     required this.player,
-    required this.evolutionTargetIds,
+    required this.evolutionBadgeLabels,
     this.suppressBuyHighlight = false,
     this.phaseSubtitle,
     this.slotHeight = 140.0,
@@ -1759,7 +1758,7 @@ class _InlineReservedPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final hasReady = player.reserved.any(
       (c) =>
-          evolutionTargetIds.contains(c.id) ||
+          evolutionBadgeLabels.containsKey(c.id) ||
           (!suppressBuyHighlight && canAfford(player, c)),
     );
     final slotH = slotHeight;
@@ -1832,8 +1831,10 @@ class _InlineReservedPanel extends StatelessWidget {
                               player: player,
                               isBlind: player.blindReservedIds
                                   .contains(player.reserved[i].id),
-                              isEvolutionTarget: evolutionTargetIds
-                                  .contains(player.reserved[i].id),
+                              isEvolutionTarget: evolutionBadgeLabels
+                                  .containsKey(player.reserved[i].id),
+                              evolutionBadgeText:
+                                  evolutionBadgeLabels[player.reserved[i].id],
                               suppressBuyHighlight: suppressBuyHighlight,
                               compact: compact,
                               onTap: () => onTapCard(player.reserved[i]),
@@ -1889,6 +1890,7 @@ class _CompactReservedCardTile extends StatelessWidget {
   final PlayerState player;
   final bool isBlind;
   final bool isEvolutionTarget;
+  final String? evolutionBadgeText;
   final bool suppressBuyHighlight;
   final bool compact;
   final VoidCallback onTap;
@@ -1899,6 +1901,7 @@ class _CompactReservedCardTile extends StatelessWidget {
     required this.player,
     required this.isBlind,
     required this.isEvolutionTarget,
+    this.evolutionBadgeText,
     this.suppressBuyHighlight = false,
     required this.compact,
     required this.onTap,
@@ -1921,7 +1924,7 @@ class _CompactReservedCardTile extends StatelessWidget {
     if (isEvolutionTarget) {
       borderColor = AppPalette.cyanEvo;
       borderW = 2.1;
-      badgeLabel = '进化↑';
+      badgeLabel = evolutionBadgeText ?? '进化↑';
       badgeBg = AppPalette.cyanEvo;
     } else if (status == CardBuyStatus.direct) {
       borderColor = AppPalette.emerald;
@@ -2291,7 +2294,7 @@ class _NormalTierRow extends StatelessWidget {
   final DeckState deck;
   final int deckRemaining;
   final PlayerState? viewer;
-  final Set<String> evoTargets;
+  final Map<String, String> evoTargetBadges;
   final bool suppressBuyHighlight;
   final bool canReserveDeck;
   final TableAnchorRegistry anchors;
@@ -2306,7 +2309,7 @@ class _NormalTierRow extends StatelessWidget {
     required this.deck,
     required this.deckRemaining,
     required this.viewer,
-    required this.evoTargets,
+    required this.evoTargetBadges,
     this.suppressBuyHighlight = false,
     required this.canReserveDeck,
     required this.anchors,
@@ -2367,10 +2370,12 @@ class _NormalTierRow extends StatelessWidget {
                                 deck.faceUp[i]!,
                               ),
                         isEvolutionTarget:
-                            evoTargets.contains(deck.faceUp[i]!.id),
+                            evoTargetBadges.containsKey(deck.faceUp[i]!.id),
+                        evolutionBadgeText:
+                            evoTargetBadges[deck.faceUp[i]!.id],
                         suppressEvoMetHighlight: suppressBuyHighlight,
                         dimmed: suppressBuyHighlight &&
-                            !evoTargets.contains(deck.faceUp[i]!.id),
+                            !evoTargetBadges.containsKey(deck.faceUp[i]!.id),
                         viewerBonuses: viewer?.bonuses,
                         onTap: () => onTapCard(deck.faceUp[i]!),
                       ),

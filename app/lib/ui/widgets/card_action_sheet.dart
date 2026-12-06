@@ -99,14 +99,14 @@ Future<void> showCardActionSheet({
             !game.awaitingDiscard &&
             !game.awaitingEvolve;
 
-        EvolveAction? matchingEvo;
+        EvolutionOptionDisplay? matchingEvo;
         if (stillPresent &&
             controller.isMyTurn &&
             game.awaitingEvolve &&
             viewer != null) {
-          for (final evo in legalEvolutions(game, viewer)) {
-            if (evo.toCardId == card.id) {
-              matchingEvo = evo;
+          for (final opt in buildEvolutionOptionDisplays(game, viewer)) {
+            if (opt.toCard.id == card.id) {
+              matchingEvo = opt;
               break;
             }
           }
@@ -144,7 +144,7 @@ Future<void> showCardActionSheet({
               ? null
               : () {
                   Navigator.of(ctx).pop();
-                  onEvolve(matchingEvo!);
+                  onEvolve(matchingEvo!.action);
                 },
         );
       },
@@ -160,7 +160,7 @@ class _CardActionSheetContent extends StatelessWidget {
   final bool canActNow;
   final bool awaitingDiscard;
   final bool awaitingEvolve;
-  final EvolveAction? matchingEvolution;
+  final EvolutionOptionDisplay? matchingEvolution;
   final int masterPoolRemaining;
   final VoidCallback onBuy;
   final VoidCallback? onReserve;
@@ -546,11 +546,12 @@ class _CardActionSheetContent extends StatelessWidget {
             if (matchingEvolution != null && onEvolve != null) ...[
               Builder(
                 builder: (_) {
-                  final fromCard = cardById[matchingEvolution!.fromCardId];
-                  final netGain = fromCard != null
-                      ? card.points - fromCard.points
-                      : card.points;
+                  final opt = matchingEvolution!;
+                  final netGain = opt.netVpGain;
                   final gainText = netGain > 0 ? ' (净+$netGain分)' : '';
+                  final disambigText = opt.duplicateTag != null
+                      ? ' [${opt.duplicateTag} · ${opt.locationLabel}]'
+                      : '';
                   return FilledButton.icon(
                     key: const Key('sheet_free_evolve_btn'),
                     onPressed: onEvolve,
@@ -561,7 +562,7 @@ class _CardActionSheetContent extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.auto_awesome, size: 20),
                     label: Text(
-                      '${fromCard?.nameZh ?? ""} → 免费进化 ${card.nameZh}$gainText',
+                      '${opt.fromCard.nameZh} → 免费进化 ${card.nameZh}$disambigText$gainText',
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w900,
