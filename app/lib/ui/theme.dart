@@ -1,6 +1,8 @@
-// Cohesive GBA/Retro Pokémon tabletop visual system:
-// Viridian felt mat, warm archival cardstock, matte-print 6-ball palette,
-// crisp pixel-bevel frames, and unified FusionPixel 12px typography.
+// Cohesive 32-Bit Neo-Retro HD Pixel Pokémon tabletop visual system:
+// Woven Viridian felt mat, warm archival cardstock, matte-print 6-ball palette,
+// stepped 32-bit pixel-bevel frames, and unified FusionPixel 12px typography.
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/types.dart';
@@ -9,30 +11,47 @@ class AppPalette {
   // Unified open-source (OFL-1.1) 12px CJK pixel font family.
   static const String fontFamily = 'FusionPixel';
 
-  // Deep Viridian tabletop felt & retro handheld surfaces.
-  static const bgDeep = Color(0xFF0D1D18);
-  static const bgMid = Color(0xFF142B24);
-  static const surface = Color(0xFF1A362D);
-  static const surfaceElevated = Color(0xFF23473C);
+  // Deep Viridian tabletop felt & 32-bit retro handheld surfaces.
+  static const bgDeep = Color(0xFF0A1713);
+  static const bgMid = Color(0xFF132B23);
+  static const surface = Color(0xFF17342B);
+  static const surfaceElevated = Color(0xFF21453A);
 
   // Archival parchment card faces (matching physical tabletop cards).
   static const cardFace = Color(0xFFFAF5E4);
   static const cardFaceTint = Color(0xFFF0E8D2);
-  static const inkDark = Color(0xFF19221F);
+  static const inkDark = Color(0xFF141E1B);
   static const inkMuted = Color(0xFF53635D);
 
   // Cohesive Nintendo/GBA accent tokens (restrained, never neon-garish).
   static const gold = Color(0xFFF4C430);
-  static const emerald = Color(0xFF38D39F);
+  static const goldBright = Color(0xFFFFE37A);
+  static const goldDeep = Color(0xFFB37B12);
+  static const emerald = Color(0xFF34D399);
   static const cyanEvo = Color(0xFF38CCF5);
-  static const rareAccent = Color(0xFFE0569C);
-  static const legendaryAccent = Color(0xFF9E6BFF);
+  static const rareAccent = Color(0xFFE86DA8);
+  static const legendaryAccent = Color(0xFFA778FF);
 
-  // Typography & crisp retro borders.
+  // Typography & three-tier retro pixel border hierarchy:
+  // Tier 1 (quiet structural panels): borderMuted / borderSubtle
+  // Tier 2 (card & cartridge ink): borderPixel
+  // Tier 3 (tactical/active signals): gold / emerald / cyanEvo
   static const textPrimary = Color(0xFFF5F2E6);
-  static const textSecondary = Color(0xFF9AB5A8);
-  static const borderSubtle = Color(0x55568574);
+  static const textSecondary = Color(0xFF9EBAA9);
+  static const borderSubtle = Color(0x664A7968);
+  static const borderMuted = Color(0xFF34594B);
   static const borderPixel = Color(0xFF091310);
+
+  static const pixelTextShadow = Shadow(
+    color: Color(0xBB060E0B),
+    offset: Offset(1.0, 1.4),
+    blurRadius: 0,
+  );
+  static const titleTextShadow = Shadow(
+    color: Color(0xDD050C09),
+    offset: Offset(2.0, 2.5),
+    blurRadius: 0,
+  );
 }
 
 class BallVisual {
@@ -93,7 +112,7 @@ const Map<PayableToken, BallVisual> ballVisuals = {
     light: Color(0xFFFFA8DC),
     dark: Color(0xFFB53B82),
     cardTint: Color(0xFFFFEEF8),
-    onColor: Colors.white,
+    onColor: Color(0xFF141E1B),
     shortZh: '粉',
     nameZh: '粉球',
     ballTypeZh: '治愈球',
@@ -155,64 +174,136 @@ BoxDecoration retroPanelDecoration({
   );
 }
 
-/// Viridian tabletop felt mat with subtle 12px retro pixel grid texture.
+/// Viridian 32-bit woven pixel felt playmat:
+/// Replaces coarse sparse dots with fine 2x2 woven pixel cross-stitch grain,
+/// optional subtle pixel-stepped center Poké Ball emblem (for Home/ceremonial
+/// views), and optional gold-moss double-stitched playmat rim.
 class RetroFeltBackground extends StatelessWidget {
   final Widget child;
+  final bool showCenterEmblem;
+  final bool showMatBorder;
 
-  const RetroFeltBackground({super.key, required this.child});
+  const RetroFeltBackground({
+    super.key,
+    required this.child,
+    this.showCenterEmblem = false,
+    this.showMatBorder = false,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: RadialGradient(
-          center: Alignment(0.0, -0.15),
-          radius: 1.05,
-          colors: [
-            Color(0xFF1B3B31),
-            AppPalette.bgMid,
-            AppPalette.bgDeep,
-          ],
-          stops: [0.0, 0.55, 1.0],
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(0.0, -0.15),
+            radius: 1.12,
+            colors: [
+              Color(0xFF1D4337),
+              AppPalette.bgMid,
+              AppPalette.bgDeep,
+            ],
+            stops: [0.0, 0.56, 1.0],
+          ),
         ),
-      ),
-      child: CustomPaint(
-        painter: const _FeltGridPainter(),
-        child: child,
+        child: CustomPaint(
+          painter: _FeltGridPainter(
+            showCenterEmblem: showCenterEmblem,
+            showMatBorder: showMatBorder,
+          ),
+          child: child,
+        ),
       ),
     );
   }
 }
 
 class _FeltGridPainter extends CustomPainter {
-  const _FeltGridPainter();
+  final bool showCenterEmblem;
+  final bool showMatBorder;
+
+  const _FeltGridPainter({
+    required this.showCenterEmblem,
+    required this.showMatBorder,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Crisp 12px GBA tabletop pixel weave visible consistently on both phones and large tablets.
+    // Fine 2x2 woven pixel felt cross-stitch (clean tactile grain, zero moiré).
     const step = 12.0;
-    const dotSize = 3.0;
-    final dotPaint = Paint()
-      ..color = const Color(0x16F5F2E6)
+    final weaveLight = Paint()
+      ..color = const Color(0x0B8CF5C9)
       ..style = PaintingStyle.fill;
-    final darkPaint = Paint()
-      ..color = const Color(0x1E050C09)
+    final weaveDark = Paint()
+      ..color = const Color(0x0E030A07)
       ..style = PaintingStyle.fill;
     for (double y = 0; y < size.height; y += step) {
-      final rowEven = ((y / step).floor()).isEven;
-      for (double x = 0; x < size.width; x += step) {
-        final colEven = ((x / step).floor()).isEven;
-        if (rowEven == colEven) {
-          canvas.drawRect(Rect.fromLTWH(x, y, dotSize, dotSize), dotPaint);
-        } else {
-          canvas.drawRect(Rect.fromLTWH(x, y, dotSize, dotSize), darkPaint);
+      final oddRow = ((y / step).floor()).isOdd;
+      for (double x = oddRow ? 6.0 : 0.0; x < size.width; x += step) {
+        canvas.drawRect(Rect.fromLTWH(x, y, 2.0, 2.0), weaveLight);
+        canvas.drawRect(Rect.fromLTWH(x + 2.0, y + 2.0, 2.0, 2.0), weaveDark);
+      }
+    }
+
+    // Optional stepped pixel-grid Poké Ball stadium center emblem (HomeScreen).
+    if (showCenterEmblem) {
+      final cx = size.width * 0.5;
+      final cy = size.height * 0.34;
+      final r = math.min(size.width, size.height) * 0.32;
+      final px = (r / 24.0).clamp(2.0, 4.5);
+      final ep = Paint()..color = const Color(0x10F5EED8);
+
+      void drawPixelCircle(double radius) {
+        final steps = (radius * 2 * math.pi / px).round().clamp(24, 220);
+        for (var i = 0; i < steps; i++) {
+          final a = (i / steps) * 2 * math.pi;
+          final x = ((cx + math.cos(a) * radius) / px).round() * px;
+          final y = ((cy + math.sin(a) * radius) / px).round() * px;
+          canvas.drawRect(Rect.fromLTWH(x, y, px, px), ep);
         }
+      }
+
+      drawPixelCircle(r);
+      drawPixelCircle(r * 0.28);
+      final ySnap = (cy / px).round() * px;
+      for (double dx = r * 0.28; dx <= r; dx += px) {
+        canvas.drawRect(
+          Rect.fromLTWH(((cx - dx) / px).round() * px, ySnap, px, px),
+          ep,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(((cx + dx) / px).round() * px, ySnap, px, px),
+          ep,
+        );
+      }
+    }
+
+    // Optional stitched gold-moss playmat border with subtle corner pixel clasps.
+    if (showMatBorder && size.width >= 200 && size.height >= 160) {
+      const m = 4.0;
+      canvas.drawRect(
+        Rect.fromLTWH(m, m, size.width - m * 2, size.height - m * 2),
+        Paint()
+          ..color = const Color(0x24D8B86A)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+      final clasp = Paint()..color = const Color(0x42F5C63B);
+      for (final pt in [
+        Offset(m + 2, m + 2),
+        Offset(size.width - m - 6, m + 2),
+        Offset(m + 2, size.height - m - 6),
+        Offset(size.width - m - 6, size.height - m - 6),
+      ]) {
+        canvas.drawRect(Rect.fromLTWH(pt.dx, pt.dy, 4, 4), clasp);
       }
     }
   }
 
   @override
-  bool shouldRepaint(covariant _FeltGridPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _FeltGridPainter oldDelegate) =>
+      oldDelegate.showCenterEmblem != showCenterEmblem ||
+      oldDelegate.showMatBorder != showMatBorder;
 }
 
 ThemeData buildAppTheme() {

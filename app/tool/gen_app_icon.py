@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Procedural high-resolution Poké Ball Android launcher icon generator.
+"""Procedural 32-Bit HD Pixel Emerald Gem & Poké Ball Android launcher icon generator.
 
 Generates:
 - Legacy mipmap icons (`mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png`)
 - Android 8+ Adaptive Icon (`mipmap-anydpi-v26/ic_launcher.xml`,
   `drawable-nodpi/ic_launcher_foreground.png`, `drawable/ic_launcher_background.xml`)
 
-Rendered at 4x supersampling with Pillow + NumPy for razor-sharp glossy edges and
-exact Android adaptive-icon safe-zone framing (66/108 inner circle).
+Design (v2.7.0 32-Bit Modern HD Pixel Tabletop):
+- Deep Viridian-emerald tabletop radial background matching the in-app playmat.
+- Adaptive-safe (66/108 inner zone) warm golden diamond starburst halo + 2 crisp
+  4-point pixel gem sparkles (NO clipped edge frame, NO cluttered dust noise!).
+- Crisp 32-Bit cel-shaded Scarlet & Ivory Poké Ball with authentic 2-block pixel
+  staircase specular glint and clean grounded emerald contact shadow.
 """
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import numpy as np
@@ -29,8 +32,30 @@ LEGACY_SIZES = {
 }
 
 
+def _draw_pixel_star(rgba: np.ndarray, cx: float, cy: float, arm: float, rgb: tuple[float, float, float]) -> None:
+    """Draws a crisp tapered 4-point pixel gem sparkle (✦) cleanly onto the RGBA canvas."""
+    h, w, _ = rgba.shape
+    core = max(2, int(round(arm * 0.32)))
+    mid = max(1, int(round(arm * 0.18)))
+    # Center square
+    y0, y1 = max(0, int(round(cy - core))), min(h, int(round(cy + core)))
+    x0, x1 = max(0, int(round(cx - core))), min(w, int(round(cx + core)))
+    rgba[y0:y1, x0:x1, :3] = rgb
+    rgba[y0:y1, x0:x1, 3] = 255.0
+    # Horizontal & vertical tapered rays
+    hy0, hy1 = max(0, int(round(cy - mid))), min(h, int(round(cy + mid)))
+    hx0, hx1 = max(0, int(round(cx - arm))), min(w, int(round(cx + arm)))
+    rgba[hy0:hy1, hx0:hx1, :3] = rgb
+    rgba[hy0:hy1, hx0:hx1, 3] = 255.0
+
+    vx0, vx1 = max(0, int(round(cx - mid))), min(w, int(round(cx + mid)))
+    vy0, vy1 = max(0, int(round(cy - arm))), min(h, int(round(cy + arm)))
+    rgba[vy0:vy1, vx0:vx1, :3] = rgb
+    rgba[vy0:vy1, vx0:vx1, 3] = 255.0
+
+
 def _render_pokeball_rgba(size: int, ball_radius_frac: float, with_bg: bool) -> Image.Image:
-    """Renders a glossy, dimensional Poké Ball at 4x supersampling then downsamples."""
+    """Renders a 32-Bit cel-shaded Emerald-Starburst Poké Ball at 4x supersampling."""
     ss = 4
     w = size * ss
     yy, xx = np.mgrid[0:w, 0:w].astype(np.float64)
@@ -43,142 +68,144 @@ def _render_pokeball_rgba(size: int, ball_radius_frac: float, with_bg: bool) -> 
     rgba = np.zeros((w, w, 4), dtype=np.float64)
 
     if with_bg:
-        # Rich deep twilight indigo radial gradient with subtle golden halo behind ball
-        bg_t = np.clip(r / 1.35, 0.0, 1.0)
-        rgba[..., 0] = 28.0 * (1.0 - bg_t) + 10.0 * bg_t
-        rgba[..., 1] = 48.0 * (1.0 - bg_t) + 17.0 * bg_t
-        rgba[..., 2] = 96.0 * (1.0 - bg_t) + 34.0 * bg_t
+        # Deep Viridian-emerald radial tabletop background (#245947 -> #122E25 -> #081612)
+        r_bg = np.hypot(nx + 0.14, ny + 0.18)
+        t1 = np.clip(r_bg / 0.78, 0.0, 1.0)
+        t2 = np.clip((r_bg - 0.78) / 0.72, 0.0, 1.0)
+        c0 = np.array([36.0, 89.0, 71.0])
+        c1 = np.array([18.0, 46.0, 37.0])
+        c2 = np.array([8.0, 22.0, 18.0])
+        bg = (
+            c0[None, None, :] * (1.0 - t1[..., None])
+            + c1[None, None, :] * t1[..., None]
+        )
+        bg = bg * (1.0 - t2[..., None]) + c2[None, None, :] * t2[..., None]
+        rgba[..., :3] = bg
         rgba[..., 3] = 255.0
 
-        # Subtle warm golden aura ring radiating behind the Poké Ball
-        aura = np.exp(-((r - ball_radius_frac * 1.02) / (ball_radius_frac * 0.24)) ** 2) * 0.34
-        rgba[..., 0] = np.clip(rgba[..., 0] + aura * 251.0, 0, 255)
-        rgba[..., 1] = np.clip(rgba[..., 1] + aura * 191.0, 0, 255)
-        rgba[..., 2] = np.clip(rgba[..., 2] + aura * 36.0, 0, 255)
-
-        # Soft drop shadow under the Poké Ball
-        r_sh = np.hypot(nx, ny - 0.065 * ball_radius_frac)
-        shadow = np.clip(1.0 - (r_sh - ball_radius_frac * 0.90) / (ball_radius_frac * 0.28), 0.0, 1.0)
-        shadow = (shadow ** 2) * 0.55
-        rgba[..., 0] *= 1.0 - shadow
-        rgba[..., 1] *= 1.0 - shadow
-        rgba[..., 2] *= 1.0 - shadow
-
+    # Adaptive-safe golden diamond gem aura behind Poké Ball (Splendor × Pokémon DNA!)
     R = ball_radius_frac
-    # Normalized coordinates inside ball sphere
+    # Soft warm golden diamond glow strictly inside the 66/108 adaptive safe circle
+    manhattan = (np.abs(nx) + np.abs(ny)) / (R * 1.32)
+    gem_glow = np.clip(1.0 - manhattan, 0.0, 1.0) ** 1.6 * 0.42
+    gold_rgb = np.array([255.0, 220.0, 96.0])
+    if with_bg:
+        rgba[..., :3] = np.clip(rgba[..., :3] + gem_glow[..., None] * gold_rgb[None, None, :], 0, 255)
+    else:
+        rgba[..., :3] = gold_rgb[None, None, :]
+        rgba[..., 3] = np.clip(gem_glow * 255.0, 0, 255)
+
+    # Crisp grounded emerald-black contact shadow directly beneath the Poké Ball
+    sh_rx = nx / (R * 0.86)
+    sh_ry = (ny - R * 0.92) / (R * 0.22)
+    in_shadow = (sh_rx ** 2 + sh_ry ** 2) <= 1.0
+    if with_bg:
+        rgba[..., :3] = np.where(in_shadow[..., None], rgba[..., :3] * 0.32, rgba[..., :3])
+    else:
+        rgba[..., :3] = np.where(in_shadow[..., None], np.array([4.0, 11.0, 8.0])[None, None, :], rgba[..., :3])
+        rgba[..., 3] = np.where(in_shadow, np.maximum(rgba[..., 3], 150.0), rgba[..., 3])
+
+    # Normalized ball sphere coordinates
     bx = nx / R
     by = ny / R
     br = np.hypot(bx, by)
 
-    # Outer dark slate rim (border of Poké Ball)
     in_ball = br <= 1.0
-    in_inner = br <= 0.935
+    in_inner = br <= 0.915
 
-    # Pseudo-3D spherical lighting vector from top-left (-0.38, -0.44, 0.81)
-    bz = np.sqrt(np.clip(1.0 - np.minimum(br, 1.0) ** 2, 0.0, 1.0))
-    lx, ly, lz = -0.38, -0.44, 0.81
-    diff = np.clip(bx * lx + by * ly + bz * lz, 0.0, 1.0)
-    # Specular glossy highlight (upper-left sheen)
-    hx, hy, hz = -0.25, -0.34, 0.90
-    spec = np.clip(bx * hx + by * hy + bz * hz, 0.0, 1.0) ** 26
-
-    # Top hemisphere (vibrant crimson-red) vs Bottom hemisphere (pearlescent ivory-white)
-    # Slight upward curve on the center belt for a dynamic 3D tilt!
-    belt_y = 0.045 * (1.0 - bx * bx)
+    # Crisp 3-tone cel-shaded bands (32-Bit HD Pixel craft!)
+    belt_y = 0.0
     is_top = by < belt_y
-    is_belt = np.abs(by - belt_y) <= 0.095
+    is_belt = np.abs(by - belt_y) <= 0.105
 
-    ball_rgb = np.zeros((w, w, 3), dtype=np.float64)
+    # Upper scarlet dome: upper-left bright cel crescent, vivid scarlet base, deep crimson right rim
+    c_light = np.hypot(bx + 0.30, by + 0.34) <= 0.78
+    c_shade = np.hypot(bx + 0.30, by + 0.24) >= 0.96
+    red_rgb = np.where(
+        c_shade[..., None],
+        np.array([150.0, 18.0, 24.0])[None, None, :],
+        np.where(
+            c_light[..., None],
+            np.array([255.0, 96.0, 92.0])[None, None, :],
+            np.array([218.0, 32.0, 38.0])[None, None, :],
+        ),
+    )
 
-    # Red upper shell
-    red_base = np.array([232.0, 42.0, 48.0])
-    red_shade = 0.48 + 0.58 * diff
-    # Warm rim glow on red hemisphere
-    red_rgb = np.clip(red_base[None, None, :] * red_shade[..., None] + spec[..., None] * 175.0, 0, 255)
+    # Lower ivory dome: crisp ivory base + lower-right cool parchment cel shade
+    w_shade = np.hypot(bx + 0.22, by + 0.16) >= 0.95
+    wht_rgb = np.where(
+        w_shade[..., None],
+        np.array([212.0, 206.0, 190.0])[None, None, :],
+        np.array([248.0, 245.0, 234.0])[None, None, :],
+    )
 
-    # Pearlescent white lower shell with cool sky ambient shadow
-    wht_base = np.array([245.0, 248.0, 253.0])
-    wht_shade = 0.62 + 0.42 * diff
-    wht_rgb = np.clip(wht_base[None, None, :] * wht_shade[..., None] + spec[..., None] * 90.0, 0, 255)
-    # Cool tint near bottom edge
-    cool = np.clip((by - 0.35) / 0.65, 0.0, 1.0) * 0.16
-    wht_rgb[..., 0] *= 1.0 - cool * 1.1
-    wht_rgb[..., 1] *= 1.0 - cool * 0.6
+    # Authentic 2-block pixel staircase specular glint on upper-left scarlet dome!
+    glint1 = (bx >= -0.58) & (bx <= -0.26) & (by >= -0.66) & (by <= -0.49)
+    glint2 = (bx >= -0.70) & (bx <= -0.50) & (by >= -0.49) & (by <= -0.34)
+    in_glint = (glint1 | glint2) & is_top & in_inner & (~is_belt)
+    red_rgb = np.where(in_glint[..., None], np.array([255.0, 250.0, 242.0])[None, None, :], red_rgb)
 
-    # Dark charcoal outer rim & center belt
-    dark_rim = np.array([24.0, 30.0, 44.0])
-    dark_rgb = np.clip(dark_rim[None, None, :] * (0.75 + 0.45 * diff)[..., None], 0, 255)
+    dark_ink = np.array([12.0, 20.0, 17.0])
 
     ball_rgb = np.where(is_top[..., None], red_rgb, wht_rgb)
-    ball_rgb = np.where(is_belt[..., None], dark_rgb, ball_rgb)
-    ball_rgb = np.where(in_inner[..., None], ball_rgb, dark_rgb)
+    ball_rgb = np.where(is_belt[..., None], dark_ink[None, None, :], ball_rgb)
+    ball_rgb = np.where(in_inner[..., None], ball_rgb, dark_ink[None, None, :])
 
-    # Crisp elliptical upper-left cartoon gloss pill (classic Poké Ball shine!)
-    gx = (bx + 0.37) * math.cos(-0.55) - (by + 0.43) * math.sin(-0.55)
-    gy = (bx + 0.37) * math.sin(-0.55) + (by + 0.43) * math.cos(-0.55)
-    gloss = np.exp(-((gx / 0.24) ** 2 + (gy / 0.11) ** 2)) * 0.58 * is_top * in_inner * (~is_belt)
-    ball_rgb = np.clip(ball_rgb * (1.0 - gloss[..., None]) + 255.0 * gloss[..., None], 0, 255)
+    # Crisp cel-shaded center Poké Ball button
+    btn_r = np.hypot(bx, by)
+    in_btn_outer = btn_r <= 0.30
+    in_btn_core = btn_r <= 0.20
+    in_btn_ring = (btn_r > 0.10) & (btn_r <= 0.13)
 
-    # Center button assembly (shifted to exact belt center (0, 0.045))
-    btn_r = np.hypot(bx, by - 0.045)
-    in_btn_outer = btn_r <= 0.305
-    in_btn_ring = btn_r <= 0.215
-    in_btn_core = btn_r <= 0.140
-    in_btn_inner_rim = (btn_r > 0.125) & (btn_r <= 0.145)
-
-    # Dark button housing
-    ball_rgb = np.where(in_btn_outer[..., None], dark_rgb, ball_rgb)
-    # Bright white button ring
-    btn_white = np.clip(np.array([248.0, 250.0, 254.0])[None, None, :] * (0.82 + 0.22 * diff)[..., None], 0, 255)
-    ball_rgb = np.where(in_btn_ring[..., None], btn_white, ball_rgb)
-    # Subtle slate recessed groove around inner press cap
-    ball_rgb = np.where(in_btn_inner_rim[..., None], np.array([150.0, 163.0, 184.0])[None, None, :], ball_rgb)
-    # Inner button cap with subtle cyan-white catch glow
-    core_glow = np.clip(1.0 - btn_r / 0.14, 0.0, 1.0)
-    core_rgb = np.stack(
-        [
-            235.0 + 20.0 * core_glow,
-            246.0 + 9.0 * core_glow,
-            255.0 + 0.0 * core_glow,
-        ],
-        axis=-1,
-    )
-    ball_rgb = np.where(in_btn_core[..., None], core_rgb, ball_rgb)
+    ball_rgb = np.where(in_btn_outer[..., None], dark_ink[None, None, :], ball_rgb)
+    ball_rgb = np.where(in_btn_core[..., None], np.array([250.0, 246.0, 235.0])[None, None, :], ball_rgb)
+    ball_rgb = np.where(in_btn_ring[..., None], np.array([140.0, 152.0, 146.0])[None, None, :], ball_rgb)
 
     # Composite Poké Ball cleanly onto canvas
-    if with_bg:
-        rgba[..., :3] = np.where(in_ball[..., None], ball_rgb, rgba[..., :3])
-    else:
-        # Soft drop shadow on transparent foreground layer for Android adaptive icon depth
-        r_sh = np.hypot(nx, ny - 0.055 * R)
-        sh_a = np.clip(1.0 - (r_sh - R * 0.90) / (R * 0.22), 0.0, 1.0) ** 2 * 0.42
-        rgba[..., 0] = np.where(in_ball, ball_rgb[..., 0], 6.0)
-        rgba[..., 1] = np.where(in_ball, ball_rgb[..., 1], 10.0)
-        rgba[..., 2] = np.where(in_ball, ball_rgb[..., 2], 22.0)
-        rgba[..., 3] = np.where(in_ball, 255.0, sh_a * 255.0)
+    rgba[..., :3] = np.where(in_ball[..., None], ball_rgb, rgba[..., :3])
+    rgba[..., 3] = np.where(in_ball, 255.0, rgba[..., 3])
+
+    # 2 crisp tapered 4-point golden pixel gem sparkles STRICTLY inside the
+    # Android 66/108dp adaptive safe circle (r <= 0.611 in normalized [-1, 1]):
+    # With adaptive R=0.45 -> star center at (~0.37, ~0.35), r=0.51, tip <= 0.585 (< 0.611!).
+    _draw_pixel_star(
+        rgba,
+        cx=cx - w * (R * 0.41),
+        cy=cy - w * (R * 0.39),
+        arm=w * (R * 0.082),
+        rgb=(255.0, 232.0, 128.0),
+    )
+    _draw_pixel_star(
+        rgba,
+        cx=cx + w * (R * 0.41),
+        cy=cy + w * (R * 0.35),
+        arm=w * (R * 0.068),
+        rgb=(255.0, 232.0, 128.0),
+    )
 
     img = Image.fromarray(np.clip(rgba, 0, 255).astype(np.uint8), mode="RGBA")
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def main() -> None:
-    # 1. Legacy mipmap icons (rounded-full safe framing at 78% diameter)
+    # 1. Legacy mipmap icons (safe centered framing at 72% diameter)
     for folder, px in LEGACY_SIZES.items():
         out_path = RES_DIR / folder / "ic_launcher.png"
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        img = _render_pokeball_rgba(px, ball_radius_frac=0.78, with_bg=True)
+        img = _render_pokeball_rgba(px, ball_radius_frac=0.72, with_bg=True)
         img.save(out_path, optimize=True)
         print(f"Wrote {out_path.relative_to(RES_DIR.parents[4])} ({px}x{px}, {out_path.stat().st_size:,} B)")
 
-    # 2. Android 8+ Adaptive Icon foreground (432x432 = xxxhdpi 108dp, ball inside 66/108 safe zone -> R=0.56)
+    # 2. Android 8+ Adaptive Icon foreground (432x432 = xxxhdpi 108dp):
+    #    R=0.45 keeps ball + shadow + both golden pixel stars 100% inside 66/108dp (r <= 33dp)!
     fg_dir = RES_DIR / "drawable-nodpi"
     fg_dir.mkdir(parents=True, exist_ok=True)
     fg_path = fg_dir / "ic_launcher_foreground.png"
-    fg_img = _render_pokeball_rgba(432, ball_radius_frac=0.56, with_bg=False)
+    fg_img = _render_pokeball_rgba(432, ball_radius_frac=0.45, with_bg=False)
     fg_img.save(fg_path, optimize=True)
     print(f"Wrote {fg_path.relative_to(RES_DIR.parents[4])} (432x432, {fg_path.stat().st_size:,} B)")
 
-    # 3. Adaptive icon vector background (deep twilight navy + warm center glow)
+    # 3. Adaptive icon vector background (deep Viridian-emerald tabletop gradient!)
     bg_xml = RES_DIR / "drawable" / "ic_launcher_background.xml"
     bg_xml.write_text(
         """<?xml version="1.0" encoding="utf-8"?>
@@ -186,12 +213,12 @@ def main() -> None:
     android:shape="rectangle">
     <gradient
         android:type="radial"
-        android:gradientRadius="72%p"
-        android:centerX="50%"
-        android:centerY="46%"
-        android:startColor="#243B6E"
-        android:centerColor="#13203E"
-        android:endColor="#0A1122" />
+        android:gradientRadius="74%p"
+        android:centerX="44%"
+        android:centerY="42%"
+        android:startColor="#245947"
+        android:centerColor="#122E25"
+        android:endColor="#081612" />
 </shape>
 """,
         encoding="utf-8",

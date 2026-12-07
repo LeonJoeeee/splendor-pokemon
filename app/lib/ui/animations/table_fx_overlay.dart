@@ -26,6 +26,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../engine/engine.dart';
 import '../layout_metrics.dart';
 import '../theme.dart';
+import '../widgets/pixel_frame.dart';
 import '../widgets/pokeball_widget.dart';
 import '../widgets/pokemon_sprite.dart';
 import 'table_fx_events.dart';
@@ -1549,8 +1550,8 @@ class _TableFxOverlayState extends State<TableFxOverlay>
       builder: (_, rawT, size) {
         final isTablet = isLandscapeTabletLayout(size);
         final stageW =
-            math.min(size.width - 32.0, isTablet ? 376.0 : 292.0);
-        final stageH = isTablet ? 256.0 : 216.0;
+            math.min(size.width - 28.0, isTablet ? 412.0 : 320.0);
+        final stageH = isTablet ? 278.0 : 234.0;
 
         final enter = rawT < 0.10
             ? Curves.easeOutBack.transform(rawT / 0.10)
@@ -1573,7 +1574,6 @@ class _TableFxOverlayState extends State<TableFxOverlay>
           final p = (rawT - 0.12) / 0.44;
           final cycles = (p * p * 14.0 + p * 3.0).floor();
           showToSprite = cycles.isOdd;
-          // Bright white-silhouette glow intensifies smoothly toward the burst!
           whiteMix = (0.35 + p * 0.62).clamp(0.0, 0.96);
           spriteScale = 0.94 + 0.12 * math.sin(p * math.pi * 8);
         } else if (rawT < 0.66) {
@@ -1585,14 +1585,14 @@ class _TableFxOverlayState extends State<TableFxOverlay>
         } else {
           final rt = ((rawT - 0.66) / 0.20).clamp(0.0, 1.0);
           showToSprite = true;
-          whiteMix = (1.0 - rt) * 0.35;
-          spriteScale = 0.86 + Curves.easeOutBack.transform(rt) * 0.26;
+          whiteMix = (1.0 - rt) * 0.30;
+          spriteScale = 0.88 + Curves.easeOutBack.transform(rt) * 0.24;
         }
 
         final activeCard = showToSprite ? toCard : fromCard;
-        final spriteSz = isTablet ? 104.0 : 84.0;
+        final spriteSz = isTablet ? 112.0 : 90.0;
         final dialogue = evolvedRevealed
-            ? '恭喜！${fromCard.nameZh} 进化成了 ${toCard.nameZh}！${vpGain > 0 ? " (+$vpGain分)" : ""}'
+            ? '恭喜！${fromCard.nameZh} 进化成了 ${toCard.nameZh}！'
             : '什么！？${fromCard.nameZh} 的样子……';
 
         return Positioned.fill(
@@ -1601,195 +1601,400 @@ class _TableFxOverlayState extends State<TableFxOverlay>
             opacity: exitAlpha.clamp(0.0, 1.0),
             child: Center(
               child: Transform.scale(
-                scale: enter.clamp(0.2, 1.15),
-                child: Container(
+                scale: enter.clamp(0.2, 1.12),
+                child: SizedBox(
                   width: stageW,
                   height: stageH,
-                  padding: const EdgeInsets.all(10),
-                  decoration: retroPanelDecoration(
-                    color: const Color(0xF50B1624),
+                  child: PixelBevelBox(
+                    fill: const Color(0xF50D2730),
+                    fillBottom: const Color(0xF5071418),
                     borderColor:
                         evolvedRevealed ? AppPalette.gold : AppPalette.cyanEvo,
-                    borderWidth: 2.4,
-                    radius: 12,
-                    glowColor:
+                    borderWidth: 2.2,
+                    notch: 4.0,
+                    shadowY: 4.0,
+                    outerGlow:
                         evolvedRevealed ? AppPalette.gold : AppPalette.cyanEvo,
-                    hardShadowOffset: 4.0,
-                  ),
-                  child: Column(
-                    children: [
-                      // Classic GBA starfield evolution viewport.
-                      Expanded(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              gradient: RadialGradient(
-                                colors: evolvedRevealed
-                                    ? const [
-                                        Color(0xFF194B5C),
-                                        Color(0xFF0A1B2A),
-                                      ]
-                                    : const [
-                                        Color(0xFF15324E),
-                                        Color(0xFF070F1B),
-                                      ],
-                              ),
-                            ),
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                // 12 rotating light rays during buildup & reveal
-                                CustomPaint(
-                                  size: Size(stageW, stageH),
-                                  painter: _EvoStarburstPainter(
-                                    progress: rawT,
-                                    color: evolvedRevealed
-                                        ? AppPalette.gold
-                                        : AppPalette.cyanEvo,
-                                  ),
+                    cornerRivets: true,
+                    rivetColor: AppPalette.goldBright,
+                    padding: const EdgeInsets.all(10),
+                    child: Column(
+                      children: [
+                        // Deluxe 32-bit HeartGold/Emerald starfield evolution stage!
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                gradient: RadialGradient(
+                                  colors: evolvedRevealed
+                                      ? const [
+                                          Color(0xFF153E4A),
+                                          Color(0xFF091A22),
+                                        ]
+                                      : const [
+                                          Color(0xFF132F44),
+                                          Color(0xFF07101B),
+                                        ],
                                 ),
-                                // 8 converging energy orbs spiraling in during 0.12-0.56
-                                if (rawT >= 0.12 && rawT < 0.58)
-                                  for (var i = 0; i < 8; i++)
-                                    Builder(
-                                      builder: (_) {
-                                        final p = ((rawT - 0.12) / 0.46)
-                                            .clamp(0.0, 1.0);
-                                        final angle = (i * math.pi / 4.0) +
-                                            p * math.pi * 2.4;
-                                        final radius = (isTablet ? 92.0 : 74.0) *
-                                            (1.0 - Curves.easeInCubic.transform(p));
-                                        return Transform.translate(
-                                          offset: Offset(
-                                            math.cos(angle) * radius,
-                                            math.sin(angle) * radius * 0.68,
-                                          ),
-                                          child: Container(
-                                            width: 8,
-                                            height: 8,
-                                            decoration: const BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: Colors.white,
-                                              boxShadow: [
-                                                BoxShadow(
-                                                  color: AppPalette.cyanEvo,
-                                                  blurRadius: 8,
+                              ),
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  // Restrained low-contrast starburst rays so the evolved Pokémon pops first!
+                                  CustomPaint(
+                                    size: Size(stageW, stageH),
+                                    painter: _EvoStarburstPainter(
+                                      progress: rawT,
+                                      color: evolvedRevealed
+                                          ? AppPalette.cyanEvo
+                                          : AppPalette.cyanEvo,
+                                    ),
+                                  ),
+                                  // Top crisp status header badge
+                                  Positioned(
+                                    top: 6,
+                                    child: PixelBevelBox(
+                                      fill: const Color(0xFF0F3B4D),
+                                      borderColor: evolvedRevealed
+                                          ? AppPalette.gold
+                                          : AppPalette.cyanEvo,
+                                      borderWidth: 1.3,
+                                      notch: 2.0,
+                                      shadowY: 1.5,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 3,
+                                      ),
+                                      child: Text(
+                                        evolvedRevealed
+                                            ? '★ 免费进化完成 ★'
+                                            : '★ 正在进化… ★',
+                                        style: TextStyle(
+                                          fontSize: isTablet ? 11 : 9.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: AppPalette.goldBright,
+                                          height: 1.0,
+                                          shadows: const [
+                                            AppPalette.pixelTextShadow,
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  // 8 converging energy orbs spiraling in during 0.12-0.56
+                                  if (rawT >= 0.12 && rawT < 0.58)
+                                    for (var i = 0; i < 8; i++)
+                                      Builder(
+                                        builder: (_) {
+                                          final p = ((rawT - 0.12) / 0.46)
+                                              .clamp(0.0, 1.0);
+                                          final angle = (i * math.pi / 4.0) +
+                                              p * math.pi * 2.4;
+                                          final radius =
+                                              (isTablet ? 92.0 : 72.0) *
+                                                  (1.0 -
+                                                      Curves.easeInCubic
+                                                          .transform(p));
+                                          return Transform.translate(
+                                            offset: Offset(
+                                              math.cos(angle) * radius,
+                                              math.sin(angle) * radius * 0.65,
+                                            ),
+                                            child: Container(
+                                              width: 7,
+                                              height: 7,
+                                              decoration: const BoxDecoration(
+                                                color: Colors.white,
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: AppPalette.cyanEvo,
+                                                    blurRadius: 6,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                  // Rising celebration pixel stars after reveal!
+                                  if (evolvedRevealed)
+                                    for (var i = 0; i < 6; i++)
+                                      Builder(
+                                        builder: (_) {
+                                          final st = ((rawT - 0.64) / 0.36)
+                                              .clamp(0.0, 1.0);
+                                          final dx = (i - 2.5) *
+                                              (isTablet ? 48.0 : 36.0);
+                                          final dy = 24.0 -
+                                              st * (isTablet ? 78.0 : 60.0) -
+                                              (i.isEven ? 12.0 : 0.0);
+                                          return Transform.translate(
+                                            offset: Offset(dx, dy),
+                                            child: Opacity(
+                                              opacity: (1.0 - st * 0.65)
+                                                  .clamp(0.0, 1.0),
+                                              child: _PixelStar(
+                                                size: i.isEven ? 14.0 : 10.5,
+                                                color: i.isEven
+                                                    ? AppPalette.goldBright
+                                                    : AppPalette.cyanEvo,
+                                                glowColor: i.isEven
+                                                    ? AppPalette.gold
+                                                    : AppPalette.cyanEvo,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                  // Reveal showcase: crisp `from -> to` transition on stepped pixel energy pedestal!
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 16),
+                                    child: evolvedRevealed
+                                        ? Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.center,
+                                            children: [
+                                              // Source Pokémon kept clearly visible (0.78 opacity + subtle ground shadow).
+                                              Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Stack(
+                                                    alignment: Alignment.center,
+                                                    children: [
+                                                      Positioned(
+                                                        bottom: 1,
+                                                        child: Container(
+                                                          width: isTablet
+                                                              ? 44
+                                                              : 36,
+                                                          height: 5,
+                                                          color: Colors.black
+                                                              .withValues(
+                                                            alpha: 0.32,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      Opacity(
+                                                        opacity: 0.78,
+                                                        child: PokemonSprite(
+                                                          dexId: fromCard.dexId,
+                                                          nameZh:
+                                                              fromCard.nameZh,
+                                                          accentColor:
+                                                              fromCard.bonus,
+                                                          size: isTablet
+                                                              ? 58
+                                                              : 46,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  const SizedBox(height: 2),
+                                                  Text(
+                                                    fromCard.nameZh,
+                                                    style: TextStyle(
+                                                      fontSize: isTablet
+                                                          ? 10.5
+                                                          : 9.0,
+                                                      color: AppPalette
+                                                          .textSecondary,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              SizedBox(
+                                                width: isTablet ? 12 : 8,
+                                              ),
+                                              Text(
+                                                '▶▶',
+                                                style: TextStyle(
+                                                  fontSize:
+                                                      isTablet ? 15 : 12.5,
+                                                  fontWeight: FontWeight.w900,
+                                                  color: AppPalette.cyanEvo
+                                                      .withValues(alpha: 0.80),
                                                 ),
-                                              ],
+                                              ),
+                                              SizedBox(
+                                                width: isTablet ? 12 : 8,
+                                              ),
+                                              // Evolved hero standing on wide 3-tier stepped pixel energy pedestal!
+                                              Stack(
+                                                alignment: Alignment.center,
+                                                children: [
+                                                  Positioned(
+                                                    bottom: 2,
+                                                    child: CustomPaint(
+                                                      size: Size(
+                                                        spriteSz * 1.12,
+                                                        20,
+                                                      ),
+                                                      painter:
+                                                          const _PixelEnergyPedestalPainter(),
+                                                    ),
+                                                  ),
+                                                  Transform.scale(
+                                                    scale: spriteScale.clamp(
+                                                      0.1,
+                                                      1.28,
+                                                    ),
+                                                    child: ColorFiltered(
+                                                      colorFilter:
+                                                          ColorFilter.mode(
+                                                        Colors.white.withValues(
+                                                          alpha: whiteMix
+                                                              .clamp(0.0, 1.0),
+                                                        ),
+                                                        BlendMode.srcATop,
+                                                      ),
+                                                      child: PokemonSprite(
+                                                        dexId: toCard.dexId,
+                                                        nameZh: toCard.nameZh,
+                                                        accentColor:
+                                                            toCard.bonus,
+                                                        size: spriteSz,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
+                                          )
+                                        : Transform.scale(
+                                            scale:
+                                                spriteScale.clamp(0.1, 1.32),
+                                            child: ColorFiltered(
+                                              colorFilter: ColorFilter.mode(
+                                                Colors.white.withValues(
+                                                  alpha: whiteMix.clamp(
+                                                    0.0,
+                                                    1.0,
+                                                  ),
+                                                ),
+                                                BlendMode.srcATop,
+                                              ),
+                                              child: PokemonSprite(
+                                                dexId: activeCard.dexId,
+                                                nameZh: activeCard.nameZh,
+                                                accentColor: activeCard.bonus,
+                                                size: spriteSz,
+                                              ),
                                             ),
                                           ),
-                                        );
-                                      },
-                                    ),
-                                // Rising celebration golden stars after reveal!
-                                if (evolvedRevealed)
-                                  for (var i = 0; i < 6; i++)
-                                    Builder(
-                                      builder: (_) {
-                                        final st = ((rawT - 0.64) / 0.36)
-                                            .clamp(0.0, 1.0);
-                                        final dx =
-                                            (i - 2.5) * (isTablet ? 44.0 : 34.0);
-                                        final dy = 26.0 -
-                                            st * (isTablet ? 86.0 : 68.0) -
-                                            (i.isEven ? 14.0 : 0.0);
-                                        return Transform.translate(
-                                          offset: Offset(dx, dy),
-                                          child: Opacity(
-                                            opacity: (1.0 - st * 0.65)
-                                                .clamp(0.0, 1.0),
-                                            child: _PixelStar(
-                                              size: i.isEven ? 16.0 : 12.0,
-                                              color: i.isEven
-                                                  ? AppPalette.gold
-                                                  : AppPalette.cyanEvo,
-                                              glowColor: i.isEven
-                                                  ? AppPalette.gold
-                                                  : AppPalette.cyanEvo,
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                // Center alternating Pokémon sprite with white-silhouette flash!
-                                Transform.scale(
-                                  scale: spriteScale.clamp(0.1, 1.35),
-                                  child: ColorFiltered(
-                                    colorFilter: ColorFilter.mode(
-                                      Colors.white.withValues(
-                                        alpha: whiteMix.clamp(0.0, 1.0),
+                                  ),
+                                  // Pure white burst flash bloom at climax (0.56-0.66)
+                                  if (flashBloom > 0.01)
+                                    Positioned.fill(
+                                      child: ColoredBox(
+                                        color: Colors.white.withValues(
+                                          alpha:
+                                              (flashBloom * 0.88).clamp(0.0, 1.0),
+                                        ),
                                       ),
-                                      BlendMode.srcATop,
                                     ),
-                                    child: PokemonSprite(
-                                      dexId: activeCard.dexId,
-                                      nameZh: activeCard.nameZh,
-                                      accentColor: activeCard.bonus,
-                                      size: spriteSz,
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        // Ornate double-bevel ivory GBA/DS Pixel RPG Dialog Box!
+                        PixelBevelBox(
+                          fill: AppPalette.cardFace,
+                          fillBottom: const Color(0xFFEDE4CC),
+                          borderColor: AppPalette.borderPixel,
+                          borderWidth: 2.0,
+                          notch: 3.0,
+                          shadowY: 2.5,
+                          highlightColor: Colors.white,
+                          shadeColor: const Color(0x44857350),
+                          cornerRivets: true,
+                          rivetColor: AppPalette.goldDeep,
+                          padding: EdgeInsets.fromLTRB(
+                            isTablet ? 17 : 14,
+                            isTablet ? 8 : 6,
+                            isTablet ? 15 : 12,
+                            isTablet ? 8 : 6,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        dialogue,
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                          fontSize: isTablet ? 14 : 11.8,
+                                          fontWeight: FontWeight.w900,
+                                          color: AppPalette.inkDark,
+                                          height: 1.1,
+                                        ),
+                                      ),
+                                    ),
+                                    if (evolvedRevealed) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '已替换原宝可梦 · 新分数与加成立即生效',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: isTablet ? 10 : 8.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppPalette.inkMuted,
+                                          height: 1.05,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              if (evolvedRevealed && vpGain > 0) ...[
+                                const SizedBox(width: 8),
+                                PixelBevelBox(
+                                  fill: AppPalette.gold,
+                                  borderColor: AppPalette.borderPixel,
+                                  borderWidth: 1.3,
+                                  notch: 1.5,
+                                  shadowY: 1.2,
+                                  highlightColor: AppPalette.goldBright,
+                                  shadeColor: AppPalette.goldDeep,
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: isTablet ? 7 : 5.5,
+                                    vertical: isTablet ? 3.5 : 2.5,
+                                  ),
+                                  child: Text(
+                                    '净+$vpGain分',
+                                    style: TextStyle(
+                                      fontSize: isTablet ? 12 : 10,
+                                      fontWeight: FontWeight.w900,
+                                      color: AppPalette.inkDark,
+                                      height: 1.0,
                                     ),
                                   ),
                                 ),
-                                // Pure white burst flash bloom at climax (0.56-0.66)
-                                if (flashBloom > 0.01)
-                                  Positioned.fill(
-                                    child: ColoredBox(
-                                      color: Colors.white.withValues(
-                                        alpha: (flashBloom * 0.88).clamp(0.0, 1.0),
-                                      ),
-                                    ),
-                                  ),
                               ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      // Authentic white-paper black-framed GBA Pokémon RPG dialogue box!
-                      Container(
-                        width: double.infinity,
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isTablet ? 12 : 10,
-                          vertical: isTablet ? 8 : 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppPalette.cardFace,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: AppPalette.inkDark,
-                            width: 2.2,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  dialogue,
-                                  maxLines: 1,
-                                  style: TextStyle(
-                                    fontSize: isTablet ? 14 : 12,
-                                    fontWeight: FontWeight.w900,
-                                    color: AppPalette.inkDark,
-                                    height: 1.15,
-                                  ),
+                              const SizedBox(width: 10),
+                              Text(
+                                '▼',
+                                style: TextStyle(
+                                  fontSize: isTablet ? 12 : 10,
+                                  color: const Color(0xFFD9383A),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '▼',
-                              style: TextStyle(
-                                fontSize: isTablet ? 11 : 9.5,
-                                color: const Color(0xFFD9383A),
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -2358,7 +2563,7 @@ class _EvoStarburstPainter extends CustomPainter {
     final maxR = math.max(size.width, size.height) * 0.62;
     final rot = progress * math.pi * 1.4;
     final paint = Paint()
-      ..color = color.withValues(alpha: 0.20 + 0.14 * math.sin(progress * math.pi))
+      ..color = color.withValues(alpha: 0.11 + 0.08 * math.sin(progress * math.pi))
       ..style = PaintingStyle.fill;
 
     const rays = 12;
@@ -2383,6 +2588,30 @@ class _EvoStarburstPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _EvoStarburstPainter oldDelegate) =>
       oldDelegate.progress != progress || oldDelegate.color != color;
+}
+
+class _PixelEnergyPedestalPainter extends CustomPainter {
+  const _PixelEnergyPedestalPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final outer = Paint()..color = AppPalette.cyanEvo.withValues(alpha: 0.22);
+    final mid = Paint()..color = AppPalette.cyanEvo.withValues(alpha: 0.44);
+    final core = Paint()..color = const Color(0xBB9BEBFF);
+    final rim = Paint()..color = AppPalette.cyanEvo;
+
+    // Wide 3-tier stepped pixel ellipse energy platform beneath evolved Pokémon.
+    canvas.drawRect(Rect.fromLTWH(w * 0.04, h * 0.38, w * 0.92, h * 0.34), outer);
+    canvas.drawRect(Rect.fromLTWH(w * 0.14, h * 0.24, w * 0.72, h * 0.56), mid);
+    canvas.drawRect(Rect.fromLTWH(w * 0.26, h * 0.36, w * 0.48, h * 0.30), core);
+    canvas.drawRect(Rect.fromLTWH(w * 0.18, h * 0.18, w * 0.64, 2.2), rim);
+    canvas.drawRect(Rect.fromLTWH(w * 0.18, h * 0.80, w * 0.64, 2.2), rim);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PixelEnergyPedestalPainter old) => false;
 }
 
 class _PixelStar extends StatelessWidget {

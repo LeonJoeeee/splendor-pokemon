@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme.dart';
 import 'card_helpers.dart';
+import 'pixel_frame.dart';
 import 'pokeball_widget.dart';
 import 'pokemon_sprite.dart';
 
@@ -179,27 +180,26 @@ class _EvolutionTrackerStripState extends State<EvolutionTrackerStrip> {
     final showLeftCue =
         isScrollable && (hasScrollMetrics ? _canScrollLeft : false);
 
+    // Three-tier border discipline: quiet dark-moss container border when passive;
+    // subtle cyan trim ONLY when a free evolution is ready now (letting the inner
+    // readyNow cell remain the unmistakable primary focal point!).
     final panelBorderColor = readyCount > 0
-        ? AppPalette.cyanEvo
-        : almostReadyCount > 0
-            ? AppPalette.gold.withValues(alpha: 0.72)
-            : AppPalette.borderSubtle;
+        ? AppPalette.cyanEvo.withValues(alpha: 0.85)
+        : AppPalette.borderMuted;
 
-    return Container(
+    return PixelBevelBox(
       key: const Key('evo_tracker_strip'),
+      fill: const Color(0xFF0E2324),
+      fillBottom: const Color(0xFF0A191A),
+      borderColor: panelBorderColor,
+      borderWidth: readyCount > 0 ? 1.6 : 1.3,
+      notch: expanded ? 3.0 : 2.2,
+      shadowY: expanded ? 2.2 : 1.5,
       padding: EdgeInsets.fromLTRB(
         expanded ? 9 : 6,
         expanded ? 6 : 4,
         expanded ? 9 : 6,
         expanded ? 7 : 5,
-      ),
-      decoration: retroPanelDecoration(
-        color: AppPalette.bgMid.withValues(alpha: 0.92),
-        borderColor: panelBorderColor,
-        borderWidth: readyCount > 0 ? 1.8 : 1.2,
-        radius: expanded ? 5 : 4,
-        glowColor: readyCount > 0 ? AppPalette.cyanEvo : null,
-        hardShadowOffset: expanded ? 2.0 : 1.5,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -582,21 +582,19 @@ class _EvoMatrixCell extends StatelessWidget {
     return GestureDetector(
       key: Key('evo_track_${item.ownedCard.id}'),
       onTap: onTap,
-      child: Container(
+      child: SizedBox(
         height: cellH,
-        padding: EdgeInsets.symmetric(
-          horizontal: expanded ? (denseThreeCol ? 6 : 8) : (denseThreeCol ? 4 : 6),
-          vertical: expanded ? 4 : 2.5,
-        ),
-        decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(expanded ? 4.5 : 4),
-          border: Border.all(
-            color: borderColor,
-            width: borderW,
+        child: PixelBevelBox(
+          fill: bgColor,
+          borderColor: borderColor,
+          borderWidth: borderW,
+          notch: 2.0,
+          shadowY: 1.4,
+          padding: EdgeInsets.symmetric(
+            horizontal: expanded ? (denseThreeCol ? 6 : 8) : (denseThreeCol ? 4 : 6),
+            vertical: expanded ? 4 : 2.5,
           ),
-        ),
-        child: Row(
+          child: Row(
           children: [
             if (compactSingleSprite)
               PokemonSprite(
@@ -740,11 +738,12 @@ class _EvoMatrixCell extends StatelessWidget {
                                 ? Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      MiniBallIcon.fromColor(
-                                        item.requiredColor,
-                                        size: expanded ? 12.5 : 10,
+                                      Icon(
+                                        Icons.check_rounded,
+                                        size: expanded ? 12.0 : 9.5,
+                                        color: AppPalette.emerald,
                                       ),
-                                      const SizedBox(width: 3),
+                                      const SizedBox(width: 2),
                                       Text(
                                         expanded && !denseThreeCol
                                             ? '已满(${item.currentCount}/${item.requiredCount})·待翻出'
@@ -805,6 +804,7 @@ class _EvoMatrixCell extends StatelessWidget {
               ),
             ),
           ],
+        ),
         ),
       ),
     );
