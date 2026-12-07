@@ -3,10 +3,10 @@
     android:shape="rectangle">
     <gradient
         android:type="radial"
-        android:gradientRadius="72%p"
-        android:centerX="50%"
-        android:centerY="46%"
-        android:startColor="#243B6E"
-        android:centerColor="#13203E"
-        android:endColor="#0A1122" />
+        android:gradientRadius="74%p"
+        android:centerX="44%"
+        android:centerY="42%"
+        android:startColor="#245947"
+        android:centerColor="#122E25"
+        android:endColor="#081612" />
 </shape>

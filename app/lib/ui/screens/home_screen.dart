@@ -16,6 +16,7 @@ import '../animations/table_fx_overlay.dart';
 import '../layout_metrics.dart';
 import '../theme.dart';
 import '../widgets/custom_audio_sheet.dart';
+import '../widgets/pixel_frame.dart';
 import '../widgets/player_drawers.dart';
 import '../widgets/pokeball_widget.dart';
 import '../widgets/update_dialog.dart';
@@ -531,6 +532,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: RetroFeltBackground(
+        showCenterEmblem: true,
+        showMatBorder: true,
         child: SafeArea(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
@@ -539,21 +542,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     final landscapeTablet =
                         isLandscapeTabletLayout(box.biggest);
                     final actionCards = <Widget>[
-                      if (_availableUpdate != null &&
-                          _availableUpdate!.hasUpdate) ...[
-                        _ActionCard(
-                          key: const Key('home_update_banner_btn'),
-                          icon: Icons.system_update_rounded,
-                          accent: AppPalette.cyanEvo,
-                          title:
-                              '发现新版本 v${_availableUpdate!.manifest.versionName}',
-                          subtitle: '当前 ${_versionInfo.displayLabel} · 点此通过 Tailscale 一键覆盖升级',
-                          onTap: () => _openUpdateDialog(
-                            preloaded: _availableUpdate,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
                       if (_hostCheckpoint != null) ...[
                         _ActionCard(
                           key: const Key('resume_host_room_btn'),
@@ -562,6 +550,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           title: '恢复主持中的房间',
                           subtitle:
                               '房间号 ${_hostCheckpoint!['roomCode']} · 好友可原座重连继续',
+                          primary: true,
                           onTap: () => _openHostRoomFlow(
                             checkpointData: _hostCheckpoint,
                           ),
@@ -571,11 +560,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (_savedSolo != null) ...[
                         _ActionCard(
                           key: const Key('resume_solo_btn'),
-                          icon: Icons.play_circle_filled_rounded,
+                          icon: Icons.play_arrow_rounded,
                           accent: AppPalette.emerald,
                           title: '继续单机对局',
                           subtitle:
-                              '${_savedSolo!.game.players.first.name} · 第 ${_savedSolo!.game.turnNumber} 回合 · ${_savedSolo!.game.players.first.points}/18 分 · ${_savedSolo!.game.players.length}人(${_savedSolo!.difficulty.labelZh})',
+                              '${_savedSolo!.game.players.first.name} · 第${_savedSolo!.game.turnNumber}回合 · ${_savedSolo!.game.players.first.points}/18分 · ${_savedSolo!.game.players.length}人${_savedSolo!.difficulty.labelZh}',
+                          primary: true,
                           onTap: () => _launchSoloGame(_savedSolo!),
                         ),
                         const SizedBox(height: 12),
@@ -586,6 +576,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         accent: AppPalette.gold,
                         title: '单机对战',
                         subtitle: '随时离线开局，挑战 2–4 人电脑对手，自动断点续玩',
+                        primary: _savedSolo == null && _hostCheckpoint == null,
                         onTap: _openSoloSetup,
                       ),
                       const SizedBox(height: 12),
@@ -614,74 +605,108 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 18),
+                      // Compact golden pixel OTA update ribbon tucked cleanly BELOW
+                      // main gameplay CTAs so it never buries "继续单机对局" or steals cyan!
+                      if (_availableUpdate != null &&
+                          _availableUpdate!.hasUpdate) ...[
+                        const SizedBox(height: 12),
+                        Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            key: const Key('home_update_banner_btn'),
+                            onTap: () => _openUpdateDialog(
+                              preloaded: _availableUpdate,
+                            ),
+                            child: PixelBevelBox(
+                              fill: const Color(0xFF2B2410),
+                              fillBottom: const Color(0xFF1D180A),
+                              borderColor: AppPalette.gold,
+                              borderWidth: 1.6,
+                              notch: 3.0,
+                              shadowY: 2.2,
+                              highlightColor:
+                                  AppPalette.goldBright.withValues(alpha: 0.32),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.system_update_rounded,
+                                    size: 17,
+                                    color: AppPalette.goldBright,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Row(
+                                      children: [
+                                        Flexible(
+                                          flex: 3,
+                                          child: Text(
+                                            '发现新版本 v${_availableUpdate!.manifest.versionName}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w900,
+                                              color: AppPalette.goldBright,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        const Flexible(
+                                          flex: 2,
+                                          child: Text(
+                                            '· 点此一键升级',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppPalette.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 18,
+                                    color: AppPalette.goldBright,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
                       Row(
                         children: [
                           Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () => showQuickRulesSheet(context),
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 11,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
-                              ),
-                              icon: const Icon(Icons.menu_book_rounded,
-                                  size: 16),
-                              label: const Text(
-                                '规则速查',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                            child: _PixelUtilityBtn(
+                              icon: Icons.menu_book_rounded,
+                              label: '规则速查',
+                              onTap: () => showQuickRulesSheet(context),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _openSettingsSheet,
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 11,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
-                              ),
-                              icon: const Icon(Icons.tune_rounded, size: 16),
-                              label: const Text(
-                                '偏好设置',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                            child: _PixelUtilityBtn(
+                              icon: Icons.tune_rounded,
+                              label: '偏好设置',
+                              onTap: _openSettingsSheet,
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: OutlinedButton.icon(
+                            child: _PixelUtilityBtn(
                               key: const Key('check_update_btn'),
-                              onPressed: () => _openUpdateDialog(),
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 11,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
-                              ),
-                              icon: const Icon(
-                                Icons.system_update_rounded,
-                                size: 16,
-                              ),
-                              label: const Text(
-                                '检查更新',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                              icon: Icons.system_update_rounded,
+                              label: '检查更新',
+                              onTap: () => _openUpdateDialog(),
                             ),
                           ),
                         ],
@@ -714,18 +739,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                           fontSize: 36,
                                           fontWeight: FontWeight.w900,
                                           letterSpacing: 1.4,
-                                          color: AppPalette.gold,
+                                          color: AppPalette.goldBright,
                                           shadows: [
-                                            Shadow(
-                                              color: AppPalette.borderPixel,
-                                              offset: Offset(0, 3),
-                                            ),
+                                            AppPalette.titleTextShadow,
                                           ],
                                         ),
                                       ),
                                       const SizedBox(height: 8),
                                       const Text(
-                                        '收集宝可梦球 · 捕捉与免费进化 · 率先 18 分夺冠',
+                                        '收集宝可梦球 · 捕捉与免费进化 · 满 18 分触发最终轮',
                                         textAlign: TextAlign.center,
                                         style: TextStyle(
                                           fontSize: 14.5,
@@ -781,18 +803,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                 fontSize: 27,
                                 fontWeight: FontWeight.w900,
                                 letterSpacing: 1.0,
-                                color: AppPalette.gold,
+                                color: AppPalette.goldBright,
                                 shadows: [
-                                  Shadow(
-                                    color: AppPalette.borderPixel,
-                                    offset: Offset(0, 2.5),
-                                  ),
+                                  AppPalette.titleTextShadow,
                                 ],
                               ),
                             ),
                             const SizedBox(height: 5),
                             const Text(
-                              '收集宝可梦球 · 捕捉与免费进化 · 率先 18 分夺冠',
+                              '收集宝可梦球 · 捕捉与免费进化 · 满 18 分触发最终轮',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 12,
@@ -828,6 +847,7 @@ class _ActionCard extends StatelessWidget {
   final Color accent;
   final String title;
   final String subtitle;
+  final bool primary;
   final VoidCallback onTap;
 
   const _ActionCard({
@@ -836,60 +856,70 @@ class _ActionCard extends StatelessWidget {
     required this.accent,
     required this.title,
     required this.subtitle,
+    this.primary = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(5),
-      child: Container(
-        padding: const EdgeInsets.all(15),
-        decoration: retroPanelDecoration(
-          color: AppPalette.surface.withValues(alpha: 0.94),
-          borderColor: accent.withValues(alpha: 0.8),
-          borderWidth: 1.7,
-          radius: 5,
-          hardShadowOffset: 2.5,
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: accent.withValues(alpha: 0.6)),
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: PixelBevelBox(
+          fill: primary
+              ? Color.alphaBlend(accent.withValues(alpha: 0.16), AppPalette.surface)
+              : AppPalette.surfaceElevated,
+          fillBottom: primary ? const Color(0xFF0E2B22) : AppPalette.surface,
+          borderColor: primary ? accent : AppPalette.borderMuted,
+          borderWidth: primary ? 1.9 : 1.4,
+          notch: 3.5,
+          shadowY: 3.0,
+          outerGlow: primary ? accent : null,
+          cornerRivets: primary,
+          rivetColor: accent,
+          padding: const EdgeInsets.all(13),
+          child: Row(
+            children: [
+              // Unified square pixel icon cartridge across all Home cards!
+              PixelBevelBox(
+                fill: accent.withValues(alpha: 0.20),
+                borderColor: accent.withValues(alpha: 0.85),
+                borderWidth: 1.3,
+                notch: 2.0,
+                shadowY: 1.5,
+                padding: const EdgeInsets.all(8),
+                child: Icon(icon, size: 24, color: accent),
               ),
-              child: Icon(icon, size: 26, color: accent),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w900,
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        shadows: [AppPalette.pixelTextShadow],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: AppPalette.textSecondary,
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppPalette.textSecondary,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            Icon(Icons.chevron_right_rounded, color: accent),
-          ],
+              Icon(Icons.chevron_right_rounded, color: accent),
+            ],
+          ),
         ),
       ),
     );
@@ -914,55 +944,110 @@ class _CompactTileCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(5),
-      child: Container(
-        padding: const EdgeInsets.all(13),
-        decoration: retroPanelDecoration(
-          color: AppPalette.surface.withValues(alpha: 0.92),
-          borderColor: accent.withValues(alpha: 0.72),
-          borderWidth: 1.5,
-          radius: 5,
-          hardShadowOffset: 2.5,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: accent.withValues(alpha: 0.55)),
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: PixelBevelBox(
+          fill: AppPalette.surfaceElevated,
+          fillBottom: AppPalette.surface,
+          borderColor: AppPalette.borderMuted,
+          borderWidth: 1.4,
+          notch: 3.5,
+          shadowY: 2.8,
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PixelBevelBox(
+                fill: accent.withValues(alpha: 0.18),
+                borderColor: accent.withValues(alpha: 0.80),
+                borderWidth: 1.2,
+                notch: 2.0,
+                shadowY: 1.4,
+                padding: const EdgeInsets.all(7),
+                child: Icon(icon, size: 20, color: accent),
               ),
-              child: Icon(icon, size: 21, color: accent),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w900,
+              const SizedBox(height: 9),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w900,
+                  shadows: [AppPalette.pixelTextShadow],
+                ),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: const TextStyle(
-                fontSize: 11,
-                color: AppPalette.textSecondary,
+              const SizedBox(height: 2.5),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  color: AppPalette.textSecondary,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Retro cartridge showcase cover emblem: Poké Ball + Pikachu + 6 authentic balls.
+class _PixelUtilityBtn extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _PixelUtilityBtn({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: PixelBevelBox(
+          fill: AppPalette.surfaceElevated,
+          fillBottom: AppPalette.surface,
+          borderColor: AppPalette.borderMuted,
+          borderWidth: 1.3,
+          notch: 2.5,
+          shadowY: 2.2,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 15, color: AppPalette.gold),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: AppPalette.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 32-Bit Pokémon Stadium Pixel Crest Plaque: Poké Ball + Pikachu + cleanly
+/// centered 6-ball row (with generous vertical breathing space below Pikachu's feet!).
 class _HomeCoverEmblem extends StatelessWidget {
   final bool large;
 
@@ -970,87 +1055,93 @@ class _HomeCoverEmblem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = large ? 1.32 : 1.0;
-    return Container(
-      padding: EdgeInsets.fromLTRB(16 * s, 12 * s, 16 * s, 12 * s),
-      decoration: retroPanelDecoration(
-        color: AppPalette.bgMid.withValues(alpha: 0.9),
-        borderColor: AppPalette.gold.withValues(alpha: 0.7),
+    final s = large ? 1.30 : 1.0;
+    const balls = [
+      PayableToken.red,
+      PayableToken.blue,
+      PayableToken.yellow,
+      PayableToken.pink,
+      PayableToken.black,
+      PayableToken.master,
+    ];
+    return Center(
+      child: PixelBevelBox(
+        fill: const Color(0xFF143027),
+        fillBottom: const Color(0xFF0C2019),
+        borderColor: AppPalette.gold,
         borderWidth: large ? 2.2 : 1.8,
-        radius: large ? 12 : 10,
-        hardShadowOffset: large ? 4.0 : 3.0,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 184 * s,
-            height: 108 * s,
-            child: Stack(
-              alignment: Alignment.center,
-              clipBehavior: Clip.none,
-              children: [
-                Container(
-                  width: 118 * s,
-                  height: 118 * s,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [
-                        AppPalette.gold.withValues(alpha: 0.28),
-                        const Color(0xFFD9383A).withValues(alpha: 0.12),
-                        Colors.transparent,
-                      ],
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 16 * s,
-                  top: 12 * s,
-                  child: PokeBallOrb(
-                    token: PayableToken.red,
-                    size: 80 * s,
-                  ),
-                ),
-                Positioned(
-                  right: 10 * s,
-                  top: 4 * s,
-                  child: Image.asset(
-                    'assets/sprites/25.png',
-                    width: 96 * s,
-                    height: 96 * s,
-                    fit: BoxFit.contain,
-                    filterQuality: FilterQuality.medium,
-                    errorBuilder: (_, _, _) => Padding(
-                      padding: EdgeInsets.only(top: 14 * s, right: 8 * s),
-                      child: PokeBallOrb(
-                        token: PayableToken.master,
-                        size: 64 * s,
+        notch: large ? 5.0 : 4.0,
+        shadowY: large ? 4.0 : 3.0,
+        cornerRivets: true,
+        rivetColor: AppPalette.goldBright,
+        padding: EdgeInsets.fromLTRB(20 * s, 12 * s, 20 * s, 12 * s),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 176 * s,
+              height: 98 * s,
+              child: Stack(
+                alignment: Alignment.center,
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: 112 * s,
+                    height: 112 * s,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          AppPalette.gold.withValues(alpha: 0.28),
+                          const Color(0xFFD9383A).withValues(alpha: 0.10),
+                          Colors.transparent,
+                        ],
                       ),
                     ),
                   ),
-                ),
+                  Positioned(
+                    left: 14 * s,
+                    top: 10 * s,
+                    child: PokeBallOrb(
+                      token: PayableToken.red,
+                      size: 74 * s,
+                    ),
+                  ),
+                  Positioned(
+                    right: 8 * s,
+                    top: 0,
+                    child: Image.asset(
+                      'assets/sprites/25.png',
+                      width: 90 * s,
+                      height: 90 * s,
+                      fit: BoxFit.contain,
+                      filterQuality: FilterQuality.medium,
+                      errorBuilder: (_, _, _) => Padding(
+                        padding: EdgeInsets.only(top: 14 * s, right: 8 * s),
+                        child: PokeBallOrb(
+                          token: PayableToken.master,
+                          size: 62 * s,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // +12dp vertical breathing gap so Pikachu's feet never crowd the 6 balls!
+            SizedBox(height: 12 * s),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (var i = 0; i < balls.length; i++) ...[
+                  if (i > 0) SizedBox(width: 7 * s),
+                  PokeBallOrb(token: balls[i], size: 22 * s),
+                ],
               ],
             ),
-          ),
-          SizedBox(height: 6 * s),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (final t in const [
-                PayableToken.red,
-                PayableToken.blue,
-                PayableToken.yellow,
-                PayableToken.pink,
-                PayableToken.black,
-                PayableToken.master,
-              ]) ...[
-                PokeBallOrb(token: t, size: 22 * s),
-                SizedBox(width: 6 * s),
-              ],
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

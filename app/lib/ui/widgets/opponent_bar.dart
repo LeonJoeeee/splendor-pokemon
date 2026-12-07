@@ -5,6 +5,7 @@ import '../../engine/engine.dart';
 import '../../state/game_session.dart';
 import '../animations/table_fx_overlay.dart';
 import '../theme.dart';
+import 'pixel_frame.dart';
 
 typedef VideoBubbleBuilder = Widget? Function(
   BuildContext context,
@@ -140,25 +141,31 @@ class _MiniIconBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
-        child: Container(
-          width: 32,
-          height: 32,
-          decoration: retroPanelDecoration(
-            color: active
-                ? activeColor.withValues(alpha: 0.22)
-                : AppPalette.surface,
-            borderColor: active ? activeColor : AppPalette.borderSubtle,
-            borderWidth: active ? 1.5 : 1.2,
-            radius: 7,
-            hardShadowOffset: 1.5,
-          ),
-          child: Icon(
-            icon,
-            size: 17,
-            color: active ? activeColor : AppPalette.textSecondary,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: 32,
+            child: PixelBevelBox(
+              fill: active
+                  ? activeColor.withValues(alpha: 0.24)
+                  : AppPalette.surfaceElevated,
+              fillBottom: active
+                  ? activeColor.withValues(alpha: 0.14)
+                  : AppPalette.surface,
+              borderColor: active ? activeColor : AppPalette.borderMuted,
+              borderWidth: active ? 1.5 : 1.3,
+              notch: 2.0,
+              shadowY: 1.5,
+              child: Center(
+                child: Icon(
+                  icon,
+                  size: 17,
+                  color: active ? activeColor : AppPalette.textPrimary,
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -193,38 +200,30 @@ class _OpponentMiniCard extends StatelessWidget {
         ? (videoWidget != null ? 38.0 : 30.0)
         : (videoWidget != null ? 28.0 : 22.0);
 
+    // Three-tier border discipline: quiet dark-moss structural border when idle,
+    // warm gold strictly for active turn (speaking indicator lives on the avatar badge!).
     return GestureDetector(
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
+      child: PixelBevelBox(
+        fill: isActiveTurn
+            ? AppPalette.surfaceElevated
+            : AppPalette.surface.withValues(alpha: 0.92),
+        fillBottom: isActiveTurn ? AppPalette.surface : AppPalette.bgMid,
+        borderColor: isActiveTurn ? AppPalette.gold : AppPalette.borderMuted,
+        borderWidth: isActiveTurn ? 1.9 : 1.3,
+        notch: largeLayout ? 3.0 : 2.0,
+        shadowY: largeLayout ? 2.5 : 2.0,
+        outerGlow: isActiveTurn ? AppPalette.gold : null,
         padding: EdgeInsets.symmetric(
           horizontal: largeLayout ? 8 : 5,
-          vertical: largeLayout ? 7 : 4.5,
-        ),
-        decoration: retroPanelDecoration(
-          color: isActiveTurn
-              ? AppPalette.surfaceElevated
-              : AppPalette.surface.withValues(alpha: 0.90),
-          borderColor: speaking
-              ? AppPalette.emerald
-              : isActiveTurn
-                  ? AppPalette.gold
-                  : AppPalette.borderSubtle,
-          borderWidth: (speaking || isActiveTurn) ? 2.0 : 1.2,
-          radius: largeLayout ? 9 : 7,
-          glowColor: speaking
-              ? AppPalette.emerald
-              : isActiveTurn
-                  ? AppPalette.gold
-                  : null,
-          hardShadowOffset: largeLayout ? 2.5 : 2.0,
+          vertical: largeLayout ? 6.5 : 4.5,
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Row(
               children: [
-                // Avatar or live camera bubble.
+                // Avatar or live camera bubble (speaking emerald halo stays strictly here!).
                 Container(
                   width: avatarSz,
                   height: avatarSz,
@@ -236,7 +235,7 @@ class _OpponentMiniCard extends StatelessWidget {
                           ? AppPalette.emerald
                           : isActiveTurn
                               ? AppPalette.gold
-                              : AppPalette.borderSubtle,
+                              : AppPalette.borderMuted,
                       width: (speaking || isActiveTurn) ? 1.8 : 1.2,
                     ),
                   ),
@@ -244,17 +243,21 @@ class _OpponentMiniCard extends StatelessWidget {
                     child: videoWidget ??
                         Center(
                           child: Icon(
-                            player.isAI
-                                ? Icons.smart_toy_rounded
-                                : disconnected
-                                    ? Icons.wifi_off_rounded
-                                    : Icons.person_rounded,
+                            speaking
+                                ? Icons.mic
+                                : player.isAI
+                                    ? Icons.smart_toy_rounded
+                                    : disconnected
+                                        ? Icons.wifi_off_rounded
+                                        : Icons.person_rounded,
                             size: largeLayout ? 17 : 13,
-                            color: disconnected
-                                ? Colors.redAccent
-                                : isActiveTurn
-                                    ? AppPalette.gold
-                                    : AppPalette.textSecondary,
+                            color: speaking
+                                ? AppPalette.emerald
+                                : disconnected
+                                    ? Colors.redAccent
+                                    : isActiveTurn
+                                        ? AppPalette.gold
+                                        : AppPalette.textSecondary,
                           ),
                         ),
                   ),
@@ -287,9 +290,10 @@ class _OpponentMiniCard extends StatelessWidget {
                                 fontSize: largeLayout ? 13 : 10.5,
                                 fontWeight: FontWeight.w800,
                                 color: isActiveTurn
-                                    ? AppPalette.gold
+                                    ? AppPalette.goldBright
                                     : AppPalette.textPrimary,
                                 height: 1.1,
+                                shadows: const [AppPalette.pixelTextShadow],
                               ),
                             ),
                           ),
@@ -303,12 +307,12 @@ class _OpponentMiniCard extends StatelessWidget {
                           '球${player.tokens.total} 订${player.reserved.length} 进${player.evolved.length}',
                           maxLines: 1,
                           style: TextStyle(
-                            fontSize: largeLayout ? 11 : 9.5,
+                            fontSize: largeLayout ? 11.2 : 9.6,
                             fontWeight: FontWeight.w700,
                             color: (player.tokens.total >= 8 ||
                                     player.reserved.isNotEmpty)
-                                ? const Color(0xFFF3E2A6)
-                                : const Color(0xFFC5DBD0),
+                                ? const Color(0xFFF7E7AE)
+                                : const Color(0xFFD5E7DD),
                             height: 1.05,
                           ),
                         ),
@@ -325,13 +329,13 @@ class _OpponentMiniCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: player.points >= winThreshold - 3
                         ? AppPalette.gold.withValues(alpha: 0.24)
-                        : AppPalette.bgDeep.withValues(alpha: 0.8),
-                    borderRadius: BorderRadius.circular(largeLayout ? 6 : 5),
+                        : AppPalette.bgDeep.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(3),
                     border: Border.all(
                       color: player.points >= winThreshold - 3
                           ? AppPalette.gold
-                          : AppPalette.borderSubtle,
-                      width: 0.9,
+                          : AppPalette.borderMuted,
+                      width: 1.0,
                     ),
                   ),
                   child: Text(
@@ -340,15 +344,16 @@ class _OpponentMiniCard extends StatelessWidget {
                       fontSize: largeLayout ? 15.5 : 12.5,
                       fontWeight: FontWeight.w900,
                       color: player.points >= winThreshold - 3
-                          ? AppPalette.gold
+                          ? AppPalette.goldBright
                           : AppPalette.cardFace,
                       height: 1,
+                      shadows: const [AppPalette.pixelTextShadow],
                     ),
                   ),
                 ),
               ],
             ),
-            // 5-color permanent bonus mini-row.
+            // 5-color permanent bonus gleaming pixel mini-gem row.
             Row(
               children: [
                 for (var i = 0; i < colorOrder.length; i++) ...[
@@ -387,34 +392,38 @@ class _MiniBonusDot extends StatelessWidget {
     final active = count > 0;
     final isBlack = color == BallColor.black;
     final fillColor = active
-        ? (isBlack ? const Color(0xFF425064) : vis.primary)
-        : vis.primary.withValues(alpha: 0.16);
+        ? (isBlack ? const Color(0xFF333D4C) : vis.primary)
+        : const Color(0xFF12251F);
+    // Cool steel-silver trim on Obsidian Black (decoupled from Yellow/Gold!).
     final borderColor = active
-        ? (isBlack ? const Color(0xFFCBD5E1) : AppPalette.borderPixel)
-        : Colors.white12;
+        ? (isBlack ? const Color(0xFF8B9BB2) : AppPalette.borderPixel)
+        : const Color(0xFF28473D);
+    final topGleam = isBlack
+        ? const Color(0xFFCBD5E1)
+        : vis.light.withValues(alpha: 0.72);
     return Container(
       width: 17,
       height: height,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: fillColor,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(2.5),
         border: Border.all(
           color: borderColor,
-          width: active && isBlack ? 1.0 : 0.7,
+          width: active ? 1.0 : 0.75,
         ),
       ),
       child: Stack(
         alignment: Alignment.center,
         children: [
-          if (active && isBlack)
-            const Positioned(
+          if (active)
+            Positioned(
               left: 0,
               right: 0,
               top: 0,
               child: ColoredBox(
-                color: Color(0xFFE8C547),
-                child: SizedBox(height: 2.5),
+                color: topGleam,
+                child: const SizedBox(height: 2.0),
               ),
             ),
           Text(
@@ -422,8 +431,11 @@ class _MiniBonusDot extends StatelessWidget {
             style: TextStyle(
               fontSize: height >= 18 ? 11.5 : 9.5,
               fontWeight: FontWeight.w900,
-              color: active ? vis.onColor : Colors.white38,
+              color: active ? vis.onColor : Colors.white30,
               height: 1,
+              shadows: active && vis.onColor == Colors.white
+                  ? const [AppPalette.pixelTextShadow]
+                  : null,
             ),
           ),
         ],

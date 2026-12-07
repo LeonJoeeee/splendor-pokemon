@@ -18,6 +18,7 @@ import '../../state/game_session.dart';
 import '../animations/table_fx_overlay.dart';
 import '../theme.dart';
 import 'card_helpers.dart';
+import 'pixel_frame.dart';
 import 'pokeball_widget.dart';
 import 'pokemon_sprite.dart';
 
@@ -110,7 +111,7 @@ class PublicSupplyBank extends StatelessWidget {
                           : null,
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
-                          minHeight: tabletConsoleMode ? 48.0 : 40.0,
+                          minHeight: tabletConsoleMode ? 58.0 : 46.0,
                         ),
                         child: Center(
                           child: PokeBallOrb(
@@ -135,7 +136,7 @@ class PublicSupplyBank extends StatelessWidget {
                   message: '大师球仅可通过预订普通卡获得',
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      minHeight: tabletConsoleMode ? 48.0 : 40.0,
+                      minHeight: tabletConsoleMode ? 58.0 : 46.0,
                     ),
                     child: Center(
                       child: Stack(
@@ -150,28 +151,24 @@ class PublicSupplyBank extends StatelessWidget {
                             enabled: canPickBalls,
                           ),
                           Positioned(
-                            top: -4,
-                            right: -6,
-                            child: Container(
+                            top: -6,
+                            right: -7,
+                            child: PixelBevelBox(
+                              fill: const Color(0xFF33195C),
+                              borderColor: const Color(0xFFD9BEFF),
+                              borderWidth: 1.0,
+                              notch: 1.2,
+                              shadowY: 1.2,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 3.5,
-                                vertical: 0.8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xEB22133A),
-                                borderRadius: BorderRadius.circular(3.5),
-                                border: Border.all(
-                                  color: AppPalette.legendaryAccent
-                                      .withValues(alpha: 0.85),
-                                  width: 0.9,
-                                ),
+                                horizontal: 3.8,
+                                vertical: 1.0,
                               ),
                               child: Text(
                                 '订',
                                 style: TextStyle(
-                                  fontSize: roomyTablet ? 9.0 : 7.5,
+                                  fontSize: roomyTablet ? 9.0 : 7.8,
                                   fontWeight: FontWeight.w900,
-                                  color: const Color(0xFFE7D6FF),
+                                  color: const Color(0xFFF3EAFF),
                                   height: 1.0,
                                 ),
                               ),
@@ -266,23 +263,24 @@ class PublicSupplyBank extends StatelessWidget {
 
         return KeyedSubtree(
           key: anchors?.keyFor('bank_tray'),
-          child: Container(
+          child: PixelBevelBox(
             key: const Key('public_supply_bank'),
-            padding: EdgeInsets.symmetric(
-              horizontal: tabletConsoleMode ? 9 : 7,
-              vertical: tabletConsoleMode ? (roomyTablet ? 7 : 5) : 5,
-            ),
-            decoration: retroPanelDecoration(
-              color: const Color(0xEB0E221D),
-              borderColor: hasSelection
-                  ? AppPalette.gold
-                  : canPickBalls
-                      ? AppPalette.emerald.withValues(alpha: 0.72)
-                      : AppPalette.borderSubtle,
-              borderWidth: hasSelection ? 1.8 : (canPickBalls ? 1.3 : 1.1),
-              radius: tabletConsoleMode ? 5 : 4.5,
-              glowColor: hasSelection ? AppPalette.gold : null,
-              hardShadowOffset: tabletConsoleMode ? 2.0 : 1.8,
+            fill: const Color(0xFF0E221C),
+            fillBottom: const Color(0xFF0A1A15),
+            // Three-tier border discipline: quiet structural border normally,
+            // bright gold ONLY while balls are actively selected!
+            borderColor: hasSelection
+                ? AppPalette.gold
+                : AppPalette.borderMuted,
+            borderWidth: hasSelection ? 1.8 : 1.3,
+            notch: tabletConsoleMode ? 3.0 : 2.5,
+            shadowY: tabletConsoleMode ? 2.2 : 1.8,
+            outerGlow: hasSelection ? AppPalette.gold : null,
+            padding: EdgeInsets.fromLTRB(
+              tabletConsoleMode ? 10 : 7,
+              tabletConsoleMode ? (roomyTablet ? 9 : 7) : 8,
+              tabletConsoleMode ? 10 : 7,
+              tabletConsoleMode ? (roomyTablet ? 10 : 8) : 7,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -304,6 +302,7 @@ class PublicSupplyBank extends StatelessWidget {
                           fontSize: 12,
                           fontWeight: FontWeight.w900,
                           color: AppPalette.textPrimary,
+                          shadows: [AppPalette.pixelTextShadow],
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -322,7 +321,7 @@ class PublicSupplyBank extends StatelessWidget {
                       ),
                     ],
                   ),
-                  SizedBox(height: roomyTablet ? 6 : 4),
+                  SizedBox(height: roomyTablet ? 10 : 7),
                   ballsRow,
                 ] else
                   Row(
@@ -454,13 +453,67 @@ class BottomTrainerDock extends StatelessWidget {
           );
         }
 
+        // Three-tier border discipline: calm moss-bronze container border normally;
+        // tactical highlight strictly for Evolve/Discard phases (subtle gold trim on own turn).
         final dockBorderColor = inEvolveMode
             ? AppPalette.cyanEvo
             : inDiscardMode
                 ? Colors.orangeAccent
                 : myTurn
-                    ? AppPalette.gold
-                    : AppPalette.borderSubtle;
+                    ? const Color(0xFFC8A543)
+                    : AppPalette.borderMuted;
+
+        final dockChild = Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (phaseStrip != null) ...[
+              phaseStrip,
+              SizedBox(height: roomyTablet ? 8 : 6),
+            ],
+            if (viewer != null)
+              KeyedSubtree(
+                key: anchors?.keyFor('player_${controller.viewerIndex}'),
+                child: _MyTrainerDashboard(
+                  player: viewer,
+                  isMyTurn: myTurn,
+                  largeLayout: roomyTablet,
+                  hideReservedPill: inlineReservedVisible,
+                  discardMode: inDiscardMode,
+                  evolveMode: inEvolveMode,
+                  draftDiscard: controller.draftDiscard,
+                  onAdjustDiscard: (t, delta) {
+                    _haptic();
+                    controller.adjustDiscard(t, delta);
+                  },
+                  anchors: anchors,
+                  localVideoPreview:
+                      controller.localCameraOn ? localVideoPreview : null,
+                  onOpenReserved: onOpenReserved,
+                  onOpenTeam: onOpenTeam,
+                ),
+              ),
+          ],
+        );
+
+        if (tabletConsoleMode) {
+          return PixelBevelBox(
+            key: const Key('personal_trainer_dock'),
+            fill: const Color(0xFF10241E),
+            fillBottom: const Color(0xFF0A1814),
+            borderColor: dockBorderColor,
+            borderWidth: (inEvolveMode || inDiscardMode) ? 1.9 : 1.5,
+            notch: 3.5,
+            shadowY: 2.5,
+            outerGlow: (inEvolveMode || inDiscardMode) ? dockBorderColor : null,
+            padding: EdgeInsets.fromLTRB(
+              roomyTablet ? 10 : 8,
+              roomyTablet ? 8 : 6,
+              roomyTablet ? 10 : 8,
+              roomyTablet ? 9 : 7,
+            ),
+            child: dockChild,
+          );
+        }
 
         return Container(
           key: const Key('personal_trainer_dock'),
@@ -470,64 +523,23 @@ class BottomTrainerDock extends StatelessWidget {
             roomyTablet ? 10 : 8,
             roomyTablet ? 9 : 7,
           ),
-          decoration: tabletConsoleMode
-              ? retroPanelDecoration(
-                  color: const Color(0xF5142822),
-                  borderColor: dockBorderColor,
-                  borderWidth: myTurn ? 2.0 : 1.4,
-                  radius: 5,
-                  glowColor: myTurn ? dockBorderColor : null,
-                  hardShadowOffset: 2.5,
-                )
-              : BoxDecoration(
-                  color: const Color(0xF5142822),
-                  borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(6)),
-                  border: Border(
-                    top: BorderSide(
-                      color: dockBorderColor,
-                      width: myTurn ? 2.0 : 1.4,
-                    ),
-                  ),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0xAA050C09),
-                      offset: Offset(0, -2.5),
-                      blurRadius: 0,
-                    ),
-                  ],
-                ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (phaseStrip != null) ...[
-                phaseStrip,
-                SizedBox(height: roomyTablet ? 8 : 6),
-              ],
-              if (viewer != null)
-                KeyedSubtree(
-                  key: anchors?.keyFor('player_${controller.viewerIndex}'),
-                  child: _MyTrainerDashboard(
-                    player: viewer,
-                    isMyTurn: myTurn,
-                    largeLayout: roomyTablet,
-                    hideReservedPill: inlineReservedVisible,
-                    discardMode: inDiscardMode,
-                    evolveMode: inEvolveMode,
-                    draftDiscard: controller.draftDiscard,
-                    onAdjustDiscard: (t, delta) {
-                      _haptic();
-                      controller.adjustDiscard(t, delta);
-                    },
-                    anchors: anchors,
-                    localVideoPreview:
-                        controller.localCameraOn ? localVideoPreview : null,
-                    onOpenReserved: onOpenReserved,
-                    onOpenTeam: onOpenTeam,
-                  ),
-                ),
+          decoration: BoxDecoration(
+            color: const Color(0xF510241E),
+            border: Border(
+              top: BorderSide(
+                color: dockBorderColor,
+                width: (inEvolveMode || inDiscardMode) ? 2.0 : 1.6,
+              ),
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0xAA050C09),
+                offset: Offset(0, -2.5),
+                blurRadius: 0,
+              ),
             ],
           ),
+          child: dockChild,
         );
       },
     );
@@ -1396,21 +1408,19 @@ class _PersonalColorColumn extends StatelessWidget {
       );
     }
 
-    // Brighten active Black (Ultra Ball) discount chip so it never blends into inactive "0"!
+    // Row 2 ("折扣"): Gleaming Solid-Color Tactile Pixel Gem Tiles for 0.1s scanning!
+    // Obsidian Black uses cool steel-silver top gleam + slate border (NO gold border,
+    // cleanly decoupled from Yellow tile and golden dock accents!).
     final Color bonusFill = hasBonus
-        ? (isBlack
-            ? const Color(0xFF394659)
-            : Color.alphaBlend(
-                vis.dark.withValues(alpha: 0.88),
-                AppPalette.bgDeep,
-              ))
-        : Colors.white.withValues(alpha: 0.04);
+        ? (isBlack ? const Color(0xFF2E3846) : vis.primary)
+        : const Color(0xFF12241F);
     final Color bonusBorder = hasBonus
-        ? (isBlack ? const Color(0xFFCBD5E1) : vis.light.withValues(alpha: 0.92))
-        : Colors.white12;
-    final Color bonusStripe = hasBonus
-        ? (isBlack ? const Color(0xFFE8C547) : vis.primary)
-        : vis.primary.withValues(alpha: 0.24);
+        ? (isBlack ? const Color(0xFF8B9BB2) : AppPalette.borderPixel)
+        : const Color(0xFF28473D);
+    final Color bonusTopGleam = isBlack
+        ? const Color(0xFFCBD5E1)
+        : vis.light.withValues(alpha: 0.72);
+    final Color bonusFg = hasBonus ? vis.onColor : Colors.white30;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1418,38 +1428,56 @@ class _PersonalColorColumn extends StatelessWidget {
         // Row 1 ("手球"): Recessed personal tray (becomes interactive amber tap button during discard!).
         handCell,
         SizedBox(height: large ? 5 : 4),
-        // Row 2 ("折扣"): Chunky physical mini-card discount badge!
+        // Row 2 ("折扣"): Gleaming Solid-Color Tactile Pixel Gem Tile!
         Container(
           height: row2Height,
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: bonusFill,
-            borderRadius: BorderRadius.circular(large ? 7 : 5.5),
+            borderRadius: BorderRadius.circular(2.5),
             border: Border.all(
               color: bonusBorder,
-              width: hasBonus ? 1.4 : 0.9,
+              width: hasBonus ? 1.3 : 0.9,
             ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (bonus != null)
-                Container(
-                  height: large ? 5.5 : 4.0,
-                  color: bonusStripe,
-                ),
-              Expanded(
-                child: Center(
-                  child: Text(
-                    bonus == null ? '—' : (hasBonus ? '+$bonus' : '0'),
-                    style: TextStyle(
-                      fontSize: bonusFontSz,
-                      fontWeight: FontWeight.w900,
-                      color: hasBonus
-                          ? AppPalette.cardFace
-                          : Colors.white30,
-                      height: 1.0,
+            boxShadow: hasBonus
+                ? const [
+                    BoxShadow(
+                      color: Color(0x77040B08),
+                      offset: Offset(0, 1.6),
+                      blurRadius: 0,
                     ),
+                  ]
+                : null,
+          ),
+          child: Stack(
+            children: [
+              if (hasBonus) ...[
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: large ? 3.0 : 2.2,
+                  child: ColoredBox(color: bonusTopGleam),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: large ? 2.2 : 1.6,
+                  child: ColoredBox(color: Colors.black.withValues(alpha: 0.28)),
+                ),
+              ],
+              Center(
+                child: Text(
+                  bonus == null ? '—' : (hasBonus ? '+$bonus' : '0'),
+                  style: TextStyle(
+                    fontSize: bonusFontSz,
+                    fontWeight: FontWeight.w900,
+                    color: bonusFg,
+                    height: 1.0,
+                    shadows: hasBonus && bonusFg == Colors.white
+                        ? const [AppPalette.pixelTextShadow]
+                        : null,
                   ),
                 ),
               ),
@@ -1482,50 +1510,51 @@ class _HeaderActionPill extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Container(
+      child: SizedBox(
         height: large ? 32 : 28,
-        padding: EdgeInsets.symmetric(
-          horizontal: large ? 10 : 6.5,
-        ),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: highlight
-              ? AppPalette.emerald.withValues(alpha: 0.24)
+        child: PixelBevelBox(
+          fill: highlight
+              ? const Color(0xFF174537)
               : AppPalette.surfaceElevated,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: highlight
-                ? AppPalette.emerald
-                : AppPalette.gold.withValues(alpha: 0.42),
-            width: highlight ? 1.5 : 1.1,
+          fillBottom: highlight
+              ? const Color(0xFF0E2C23)
+              : AppPalette.surface,
+          borderColor: highlight
+              ? AppPalette.emerald
+              : AppPalette.borderMuted,
+          borderWidth: highlight ? 1.5 : 1.2,
+          notch: 2.0,
+          shadowY: 1.5,
+          padding: EdgeInsets.symmetric(
+            horizontal: large ? 10 : 6.5,
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: large ? 13.5 : 11,
+                  color: highlight ? AppPalette.emerald : AppPalette.gold,
+                ),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: large ? 12 : 10,
+                  fontWeight: FontWeight.w900,
+                  color: highlight ? AppPalette.emerald : AppPalette.textPrimary,
+                  height: 1.05,
+                ),
+              ),
               Icon(
-                icon,
-                size: large ? 13.5 : 11,
-                color: highlight ? AppPalette.emerald : AppPalette.gold,
+                Icons.chevron_right_rounded,
+                size: large ? 15 : 13,
+                color: highlight ? AppPalette.emerald : AppPalette.textSecondary,
               ),
-              const SizedBox(width: 4),
             ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: large ? 12 : 10,
-                fontWeight: FontWeight.w900,
-                color: highlight ? AppPalette.emerald : AppPalette.textPrimary,
-                height: 1.05,
-              ),
-            ),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: large ? 15 : 13,
-              color: highlight ? AppPalette.emerald : AppPalette.textSecondary,
-            ),
-          ],
+          ),
         ),
       ),
     );
