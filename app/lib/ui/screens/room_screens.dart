@@ -110,26 +110,40 @@ class _RoomLobbyScreenState extends State<RoomLobbyScreen> {
                 ListTile(
                   leading: const Icon(Icons.smart_toy_rounded,
                       color: AppPalette.gold),
-                  title: Row(
-                    children: [
-                      Flexible(child: Text(d.labelZh)),
-                      if (d == AiDifficulty.champion) ...[
-                        const SizedBox(width: 8),
-                        ValueListenableBuilder<bool>(
-                          valueListenable: PokeZeroFlutterLoader.readyNotifier,
-                          builder: (_, ready, _) => Text(
-                            ready ? '· 神经网络已就绪' : '· 降级 ISMC',
-                            style: TextStyle(
+                  title: ValueListenableBuilder<bool>(
+                    valueListenable: PokeZeroFlutterLoader.readyNotifier,
+                    builder: (_, ready, _) {
+                      final effectiveElo = (!d.usesPokeZero || ready)
+                          ? d.eloEstimate
+                          : AiDifficulty.master.eloEstimate;
+                      return Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(d.labelZh),
+                          Text(
+                            'Elo ~$effectiveElo',
+                            style: const TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
-                              color: ready
-                                  ? AppPalette.emerald
-                                  : Colors.amberAccent,
+                              color: AppPalette.gold,
                             ),
                           ),
-                        ),
-                      ],
-                    ],
+                          if (d.usesPokeZero)
+                            Text(
+                              ready ? '· 神经网络已就绪' : '· 降级 ISMC',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: ready
+                                    ? AppPalette.emerald
+                                    : Colors.amberAccent,
+                              ),
+                            ),
+                        ],
+                      );
+                    },
                   ),
                   subtitle: Text(d.descZh),
                   onTap: () => Navigator.of(ctx).pop(d),
