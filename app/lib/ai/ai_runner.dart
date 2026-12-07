@@ -26,6 +26,14 @@ int publicDecisionSeed(GameState state, [int extraSalt = 0]) {
   return h & 0xFFFFFFFF;
 }
 
+int _resolvePokeZeroSims(AiDifficulty difficulty, int? timeBudgetMs) {
+  final baseSims = difficulty.pokeZeroSims ?? PokeZeroEngine.defaultSims;
+  if (timeBudgetMs != null && timeBudgetMs > 0 && timeBudgetMs <= 120) {
+    return baseSims < 64 ? baseSims : 64;
+  }
+  return baseSims;
+}
+
 GameAction? _chooseFromFairState(
   GameState fairState,
   int pubSeed,
@@ -62,10 +70,13 @@ GameAction? _chooseFromFairState(
               pubSeed,
               timeBudgetMs: timeBudgetMs,
             );
+    case AiDifficulty.eliteFour:
     case AiDifficulty.champion:
       final pz = PokeZeroEngine.instance.chooseMoveSync(
         fairState,
         pubSeed: pubSeed,
+        numWorlds: difficulty.pokeZeroWorlds ?? PokeZeroEngine.defaultWorlds,
+        totalSims: _resolvePokeZeroSims(difficulty, timeBudgetMs),
       );
       if (pz != null) return pz.action;
       return timeBudgetMs == null
@@ -105,7 +116,7 @@ GameAction? chooseAiMoveSync(
 }
 
 /// Off-UI-thread AI computation using a background Dart Isolate (or persistent
-/// native C++17 NEON PokeZero Isolate for `AiDifficulty.champion`).
+/// native C++17 NEON PokeZero Isolate for PokeZero-backed tiers).
 Future<GameAction?> chooseAiMoveAsync(
   GameState authoritativeState, {
   AiDifficulty difficulty = AiDifficulty.trainer,
@@ -121,18 +132,16 @@ Future<GameAction?> chooseAiMoveAsync(
     viewer,
     determinizeSeed: pubSeed ^ 0x5A5A5A5A,
   );
-  if (difficulty == AiDifficulty.champion && PokeZeroEngine.instance.isReady) {
-    // 4 parallel worlds x 1024 sims/world (4096 total) on 4-thread INT8 SDOT + DAG +
-    // NN cache + exact early stopping (~0.9-1.3s avg on Snapdragon 8, overlapped with
-    // the 1.45s turn beat in live play; reaches ~19.8 plies / 5 full 4P rounds ahead).
-    final sims = (timeBudgetMs != null && timeBudgetMs > 0 && timeBudgetMs <= 120)
-        ? 64
-        : PokeZeroEngine.defaultSims;
+  if (difficulty.usesPokeZero && PokeZeroEngine.instance.isReady) {
+    // Elite Four runs pure neural policy (1x0, ~2ms instant); Champion runs
+    // 4 parallel worlds x 1024 sims/world (4096 total) on 4-thread INT8 SDOT +
+    // DAG + NN cache + exact early stopping (~0.9-1.3s avg on Snapdragon 8,
+    // overlapped with the 1.45s turn beat in live play).
     final pz = await PokeZeroEngine.instance.chooseMoveAsync(
       fairState,
       pubSeed: pubSeed,
-      numWorlds: PokeZeroEngine.defaultWorlds,
-      totalSims: sims,
+      numWorlds: difficulty.pokeZeroWorlds!,
+      totalSims: _resolvePokeZeroSims(difficulty, timeBudgetMs),
     );
     if (pz != null) return pz.action;
   }

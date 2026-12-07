@@ -150,34 +150,36 @@ void main() {
       );
     });
 
-    test('AiDifficulty.champion degrades cleanly to Master ISMC when native model absent', () async {
+    test('PokeZero tiers (eliteFour/champion) degrade cleanly to Master ISMC when native model absent', () async {
       await PokeZeroEngine.instance.dispose();
       expect(PokeZeroEngine.instance.isReady, isFalse);
 
-      for (final playerCount in [2, 3, 4]) {
-        final g = createGame(
-          cards: allCards,
-          players: [
-            for (var i = 0; i < playerCount; i++)
-              PlayerSeed(id: 'p$i', name: 'P$i', isAI: true),
-          ],
-          seed: 9100 + playerCount,
-        );
-        final actSync = chooseAiMoveSync(
-          g,
-          difficulty: AiDifficulty.champion,
-          timeBudgetMs: 0,
-        );
-        expect(actSync, isNotNull);
-        expect(() => applyAction(g, actSync!), returnsNormally);
+      for (final diff in const [AiDifficulty.eliteFour, AiDifficulty.champion]) {
+        for (final playerCount in [2, 3, 4]) {
+          final g = createGame(
+            cards: allCards,
+            players: [
+              for (var i = 0; i < playerCount; i++)
+                PlayerSeed(id: 'p$i', name: 'P$i', isAI: true),
+            ],
+            seed: 9100 + playerCount,
+          );
+          final actSync = chooseAiMoveSync(
+            g,
+            difficulty: diff,
+            timeBudgetMs: 0,
+          );
+          expect(actSync, isNotNull);
+          expect(() => applyAction(g, actSync!), returnsNormally);
 
-        final actAsync = await chooseAiMoveAsync(
-          g,
-          difficulty: AiDifficulty.champion,
-          timeBudgetMs: 30,
-        );
-        expect(actAsync, isNotNull);
-        expect(() => applyAction(g, actAsync!), returnsNormally);
+          final actAsync = await chooseAiMoveAsync(
+            g,
+            difficulty: diff,
+            timeBudgetMs: 30,
+          );
+          expect(actAsync, isNotNull);
+          expect(() => applyAction(g, actAsync!), returnsNormally);
+        }
       }
     });
 
@@ -270,12 +272,72 @@ void main() {
             expect(d8Decision, isNotNull);
             expect(d8Decision!.action, isNotNull);
 
+            final eliteSync = chooseAiMoveSync(
+              g,
+              difficulty: AiDifficulty.eliteFour,
+            );
+            final eliteAsync = await chooseAiMoveAsync(
+              g,
+              difficulty: AiDifficulty.eliteFour,
+            );
+            expect(eliteSync, isNotNull);
+            expect(eliteAsync, equals(eliteSync));
+            expect(() => applyAction(g, eliteAsync!), returnsNormally);
+
             final dispatched = await chooseAiMoveAsync(
               g,
               difficulty: AiDifficulty.champion,
             );
             expect(dispatched, isNotNull);
             expect(() => applyAction(g, dispatched!), returnsNormally);
+
+            // Prove eliteFour (1x0) and champion (4x4096) actually dispatch distinct
+            // native budgets (catching any regression that collapses the top two tiers).
+            var probe = g;
+            var foundBudgetSplit = false;
+            for (var k = 0; k < 24 && !probe.isGameOver; k++) {
+              final ps = publicDecisionSeed(probe);
+              final fairP = redactForPlayer(
+                probe,
+                probe.currentPlayerIndex,
+                determinizeSeed: ps ^ 0x5A5A5A5A,
+              );
+              final raw0 = await PokeZeroEngine.instance.chooseMoveAsync(
+                fairP,
+                pubSeed: ps,
+                numWorlds: 1,
+                totalSims: 0,
+              );
+              final rawDeep = await PokeZeroEngine.instance.chooseMoveAsync(
+                fairP,
+                pubSeed: ps,
+                numWorlds: 4,
+                totalSims: 4096,
+              );
+              if (raw0?.action != null &&
+                  rawDeep?.action != null &&
+                  raw0!.action != rawDeep!.action) {
+                final dispElite = await chooseAiMoveAsync(
+                  probe,
+                  difficulty: AiDifficulty.eliteFour,
+                );
+                final dispChamp = await chooseAiMoveAsync(
+                  probe,
+                  difficulty: AiDifficulty.champion,
+                );
+                expect(dispElite, equals(raw0.action));
+                expect(dispChamp, equals(rawDeep.action));
+                expect(dispElite, isNot(equals(dispChamp)));
+                foundBudgetSplit = true;
+                break;
+              }
+              probe = applyAction(probe, raw0!.action!);
+            }
+            expect(
+              foundBudgetSplit,
+              isTrue,
+              reason: 'Expected a 4P position where 1x0 and 4x4096 pick different moves',
+            );
           }
         }
         // Verify new Turbo native engine symbols (pz_mobile_get_stats) actually execute
@@ -317,6 +379,20 @@ void main() {
           statePtr
               .asTypedList(kPublicStateIntCount)
               .setAll(0, packPublicState(gStat));
+          // Verify Elite Four (1x0 pure neural policy) uses strictly 1 eval (zero search tree)!
+          final rc0 = chooseNative(
+            modelPtr,
+            statePtr,
+            4242,
+            AiDifficulty.eliteFour.pokeZeroWorlds!,
+            AiDifficulty.eliteFour.pokeZeroSims!,
+            outActPtr,
+            outWinPtr,
+          );
+          expect(rc0, equals(1));
+          expect(getStats(modelPtr, statsPtr), equals(0));
+          expect(statsPtr[0] + statsPtr[1], equals(1));
+
           final rc1 = chooseNative(
             modelPtr,
             statePtr,

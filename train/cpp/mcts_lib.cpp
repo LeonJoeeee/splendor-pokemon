@@ -137,23 +137,176 @@ struct TreeEdge {
   float win_sum[kMaxSeats] = {};  // accumulated absolute-seat win shares in [0, visits]
 };
 
+// Exact in-world RLState hash & equality for cycle-free DAG transposition sharing.
+// Preserves purchased[] order (required by find_evolve_source_card) and includes last_progress_turn.
+inline uint64_t hash_rl_state_in_world(const RLState& rs) {
+  const GameState& st = rs.gs;
+  uint64_t h = 0x9E3779B97F4A7C15ULL;
+  auto mix = [&](uint64_t v) {
+    h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+    h *= 0xBF58476D1CE4E5B9ULL;
+    h ^= h >> 31;
+  };
+  uint64_t meta = static_cast<uint64_t>(st.num_players) |
+                  (static_cast<uint64_t>(st.current_player) << 4) |
+                  (static_cast<uint64_t>(st.round_start_index) << 8) |
+                  (static_cast<uint64_t>(st.turn_number) << 12) |
+                  (static_cast<uint64_t>(st.last_progress_turn) << 28) |
+                  (static_cast<uint64_t>(static_cast<uint8_t>(st.end_triggered_by)) << 44) |
+                  (static_cast<uint64_t>(st.evolve_from_reserved ? 1u : 0u) << 52) |
+                  (static_cast<uint64_t>(st.is_game_over ? 1u : 0u) << 53) |
+                  (static_cast<uint64_t>(st.awaiting_discard ? 1u : 0u) << 54) |
+                  (static_cast<uint64_t>(st.awaiting_evolve ? 1u : 0u) << 55) |
+                  (static_cast<uint64_t>(rs.pending_discard_count) << 56);
+  mix(meta);
+  uint64_t pool_w = 0;
+  for (int t = 0; t < 6; ++t) {
+    pool_w |= static_cast<uint64_t>(static_cast<uint8_t>(st.token_pool[t])) << (t * 8);
+  }
+  mix(pool_w);
+  if (rs.pending_discard_count > 0) {
+    uint64_t pd_w = 0;
+    for (int t = 0; t < 6; ++t) {
+      pd_w |= static_cast<uint64_t>(static_cast<uint8_t>(rs.pending_discard[t])) << (t * 8);
+    }
+    mix(pd_w);
+  }
+  for (int p = 0; p < kNumPiles; ++p) {
+    const DeckState& dk = st.decks[p];
+    uint64_t dw = static_cast<uint64_t>(static_cast<uint8_t>(dk.face_up[0])) |
+                  (static_cast<uint64_t>(static_cast<uint8_t>(dk.face_up[1])) << 8) |
+                  (static_cast<uint64_t>(static_cast<uint8_t>(dk.face_up[2])) << 16) |
+                  (static_cast<uint64_t>(static_cast<uint8_t>(dk.face_up[3])) << 24) |
+                  (static_cast<uint64_t>(dk.draw_head) << 32) |
+                  (static_cast<uint64_t>(dk.draw_tail) << 40);
+    mix(dw);
+  }
+  for (int p = 0; p < st.num_players; ++p) {
+    const PlayerState& pl = st.players[p];
+    uint64_t pw = 0;
+    for (int t = 0; t < 6; ++t) {
+      pw |= static_cast<uint64_t>(static_cast<uint8_t>(pl.tokens[t])) << (t * 8);
+    }
+    pw |= static_cast<uint64_t>(pl.blind_mask) << 48;
+    pw |= static_cast<uint64_t>(pl.reserved_len) << 56;
+    mix(pw);
+    uint64_t rw = static_cast<uint64_t>(pl.purchased_len) |
+                  (static_cast<uint64_t>(pl.evolved_len) << 8) |
+                  (static_cast<uint64_t>(static_cast<uint8_t>(pl.reserved[0])) << 16) |
+                  (static_cast<uint64_t>(static_cast<uint8_t>(pl.reserved[1])) << 24) |
+                  (static_cast<uint64_t>(static_cast<uint8_t>(pl.reserved[2])) << 32);
+    mix(rw);
+    for (uint8_t i = 0; i < pl.purchased_len; ++i) {
+      mix(static_cast<uint64_t>(static_cast<uint8_t>(pl.purchased[i])) ^ (static_cast<uint64_t>(i) << 8));
+    }
+    for (uint8_t i = 0; i < pl.evolved_len; ++i) {
+      mix(static_cast<uint64_t>(static_cast<uint8_t>(pl.evolved[i])) ^ (static_cast<uint64_t>(i) << 8) ^ 0xFF0000ULL);
+    }
+  }
+  return h ? h : 1ULL;
+}
+
+inline bool rl_state_equal_in_world(const RLState& a, const RLState& b) {
+  const GameState& ga = a.gs;
+  const GameState& gb = b.gs;
+  if (ga.num_players != gb.num_players || ga.current_player != gb.current_player ||
+      ga.round_start_index != gb.round_start_index || ga.turn_number != gb.turn_number ||
+      ga.last_progress_turn != gb.last_progress_turn || ga.end_triggered_by != gb.end_triggered_by ||
+      ga.evolve_from_reserved != gb.evolve_from_reserved || ga.is_game_over != gb.is_game_over ||
+      ga.awaiting_discard != gb.awaiting_discard || ga.awaiting_evolve != gb.awaiting_evolve ||
+      a.pending_discard_count != b.pending_discard_count) {
+    return false;
+  }
+  if (std::memcmp(ga.token_pool, gb.token_pool, sizeof(ga.token_pool)) != 0) return false;
+  if (a.pending_discard_count > 0 &&
+      std::memcmp(a.pending_discard, b.pending_discard, sizeof(a.pending_discard)) != 0) {
+    return false;
+  }
+  for (int p = 0; p < kNumPiles; ++p) {
+    const DeckState& da = ga.decks[p];
+    const DeckState& db = gb.decks[p];
+    if (da.draw_head != db.draw_head || da.draw_tail != db.draw_tail) return false;
+    if (std::memcmp(da.face_up, db.face_up, sizeof(da.face_up)) != 0) return false;
+  }
+  for (int p = 0; p < ga.num_players; ++p) {
+    const PlayerState& pa = ga.players[p];
+    const PlayerState& pb = gb.players[p];
+    if (pa.purchased_len != pb.purchased_len || pa.evolved_len != pb.evolved_len ||
+        pa.reserved_len != pb.reserved_len || pa.blind_mask != pb.blind_mask) {
+      return false;
+    }
+    if (std::memcmp(pa.tokens, pb.tokens, sizeof(pa.tokens)) != 0) return false;
+    if (pa.reserved_len > 0 && std::memcmp(pa.reserved, pb.reserved, pa.reserved_len) != 0) return false;
+    if (pa.purchased_len > 0 && std::memcmp(pa.purchased, pb.purchased, pa.purchased_len) != 0) return false;
+    if (pa.evolved_len > 0 && std::memcmp(pa.evolved, pb.evolved, pa.evolved_len) != 0) return false;
+  }
+  return true;
+}
+
+struct TTEntry {
+  uint64_t hash = 0;
+  int32_t node_idx = -1;
+};
+
 struct WorldTree {
   std::vector<TreeNode> nodes;
   std::vector<TreeEdge> edges;
+  std::vector<TTEntry> tt;
+  size_t tt_count = 0;
 
-  void reset(const RLState& root_state) {
+  void tt_rehash(size_t new_cap) {
+    std::vector<TTEntry> next(new_cap);
+    const size_t mask = new_cap - 1;
+    for (const auto& e : tt) {
+      if (e.node_idx < 0) continue;
+      size_t idx = static_cast<size_t>(e.hash) & mask;
+      while (next[idx].node_idx >= 0) idx = (idx + 1) & mask;
+      next[idx] = e;
+    }
+    tt.swap(next);
+  }
+
+  int32_t find_or_create_node(const RLState& next_rs) {
+    uint64_t h = hash_rl_state_in_world(next_rs);
+    const size_t mask = tt.size() - 1;
+    size_t idx = static_cast<size_t>(h) & mask;
+    while (tt[idx].node_idx >= 0) {
+      if (tt[idx].hash == h && rl_state_equal_in_world(nodes[tt[idx].node_idx].state, next_rs)) {
+        return tt[idx].node_idx;
+      }
+      idx = (idx + 1) & mask;
+    }
+    TreeNode child{};
+    child.state = next_rs;
+    child.player = next_rs.gs.current_player;
+    child.is_terminal = next_rs.gs.is_game_over;
+    if (child.is_terminal) {
+      terminal_win_shares(next_rs.gs, child.terminal_val_abs);
+    }
+    int32_t nidx = static_cast<int32_t>(nodes.size());
+    nodes.push_back(child);
+    if ((tt_count + 1) * 2 >= tt.size()) {
+      tt_rehash(tt.size() * 2);
+      const size_t m2 = tt.size() - 1;
+      idx = static_cast<size_t>(h) & m2;
+      while (tt[idx].node_idx >= 0) idx = (idx + 1) & m2;
+    }
+    tt[idx] = {h, nidx};
+    ++tt_count;
+    return nidx;
+  }
+
+  void reset(const RLState& root_state, int expected_sims = 128) {
     nodes.clear();
     edges.clear();
-    nodes.reserve(128);
-    edges.reserve(1024);
-    TreeNode root{};
-    root.state = root_state;
-    root.player = root_state.gs.current_player;
-    root.is_terminal = root_state.gs.is_game_over;
-    if (root.is_terminal) {
-      terminal_win_shares(root_state.gs, root.terminal_val_abs);
-    }
-    nodes.push_back(root);
+    size_t n_res = static_cast<size_t>(std::max(64, expected_sims + 16));
+    nodes.reserve(n_res);
+    edges.reserve(n_res * 10);
+    size_t tt_cap = 256;
+    while (tt_cap < n_res * 2) tt_cap <<= 1;
+    tt.assign(tt_cap, TTEntry{});
+    tt_count = 0;
+    find_or_create_node(root_state);
   }
 };
 
@@ -274,7 +427,7 @@ struct MultiWorldSearch {
       for (int w = 0; w < num_worlds; ++w) {
         uint32_t dseed = rng.next_u32();
         RLState det = redact_rl_for_player(rs, root_viewer, dseed);
-        worlds[w].reset(det);
+        worlds[w].reset(det, sims_per_world);
         root_edge_map[w].fill(-1);
       }
     }
@@ -598,15 +751,7 @@ struct MultiWorldSearch {
       int32_t cur_node = wt.edges[root_eidx].child_node;
       if (cur_node < 0) {
         RLState next_rs = apply_rl_action(wt.nodes[0].state, root_act);
-        TreeNode child{};
-        child.state = next_rs;
-        child.player = next_rs.gs.current_player;
-        child.is_terminal = next_rs.gs.is_game_over;
-        if (child.is_terminal) {
-          terminal_win_shares(next_rs.gs, child.terminal_val_abs);
-        }
-        cur_node = static_cast<int32_t>(wt.nodes.size());
-        wt.nodes.push_back(child);
+        cur_node = wt.find_or_create_node(next_rs);
         wt.edges[root_eidx].child_node = cur_node;
       }
 
@@ -653,15 +798,7 @@ struct MultiWorldSearch {
         int32_t next_node = wt.edges[best_e].child_node;
         if (next_node < 0) {
           RLState next_rs = apply_rl_action(wt.nodes[cur_node].state, wt.edges[best_e].action);
-          TreeNode child{};
-          child.state = next_rs;
-          child.player = next_rs.gs.current_player;
-          child.is_terminal = next_rs.gs.is_game_over;
-          if (child.is_terminal) {
-            terminal_win_shares(next_rs.gs, child.terminal_val_abs);
-          }
-          next_node = static_cast<int32_t>(wt.nodes.size());
-          wt.nodes.push_back(child);
+          next_node = wt.find_or_create_node(next_rs);
           wt.edges[best_e].child_node = next_node;
         }
         cur_node = next_node;
@@ -675,21 +812,29 @@ struct MultiWorldSearch {
         backup_path(wt, pending_path, leaf.terminal_val_abs);
         continue;
       }
+      if (leaf.expanded) {
+        backup_path(wt, pending_path, leaf.node_v_abs);
+        continue;
+      }
 
-      // Check legal moves at leaf; if 0 legal moves -> pass_turn terminal/fallback
+      // Check legal moves at leaf; if 0 legal moves -> create/reuse pass-turn node (never mutate TT node!)
       int leaf_legal = legal_rl_mask(leaf.state, pending_leaf_mask);
       if (leaf_legal == 0) {
         RLState passed = leaf.state;
         apply_rl_pass_in_place(passed);
-        leaf.state = passed;
-        leaf.player = passed.gs.current_player;
-        if (passed.gs.is_game_over) {
-          leaf.is_terminal = true;
-          terminal_win_shares(passed.gs, leaf.terminal_val_abs);
-          backup_path(wt, pending_path, leaf.terminal_val_abs);
+        int32_t pass_node = wt.find_or_create_node(passed);
+        wt.edges[pending_path.back().edge_idx].child_node = pass_node;
+        cur_node = pass_node;
+        TreeNode& pleaf = wt.nodes[cur_node];
+        if (pleaf.is_terminal) {
+          backup_path(wt, pending_path, pleaf.terminal_val_abs);
           continue;
         }
-        leaf_legal = legal_rl_mask(leaf.state, pending_leaf_mask);
+        if (pleaf.expanded) {
+          backup_path(wt, pending_path, pleaf.node_v_abs);
+          continue;
+        }
+        leaf_legal = legal_rl_mask(pleaf.state, pending_leaf_mask);
         if (leaf_legal == 0) {
           float eq[kMaxSeats] = {};
           for (int p = 0; p < num_players; ++p) eq[p] = 1.0f / static_cast<float>(num_players);

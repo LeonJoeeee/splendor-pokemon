@@ -14,15 +14,15 @@
 - **手机即权威房主（零自建服务器）**：
   - **局域网 / 热点开房**：房主手机内置 WebSocket 权威裁判 + UDP 局域网自动发现，免配置直连。
   - **国内 4G/5G 远程开房 + 实时语音 & 可选摄像头**：基于声网（Agora）免费测试模式（仅需 1 个公开/个人测试 AppID，无需搭建 Token 服务器），支持一键生成微信口令码（`SPKM:...`）让好友粘贴即入房，并内置 Android 前台保活服务与防掉线断线重连/AI 托管接管。
-- **四档公平信息集 AI（后台 Isolate 运行，零偷看牌库）**：
-  - `休闲`（直觉上手）/ `进阶`（轻量公平蒙特卡洛）/ `大师`（公平信息集蒙特卡洛 ISMC + Common Random Numbers 降方差）/ `冠军 PokeZero`（内置零依赖 C++17 ARM64 NEON 推理 + 多世界 MaxN CRN-PUCT 神经网络引擎，2–4 人统一最强；未放置权重时自动平滑降级为大师 ISMC），严格在脱敏公开状态下搜索，不阻塞 UI 动画。
+- **五档 Elo 校准宝可梦训练家 AI（后台 Isolate 运行，零偷看牌库）**：
+  - `新手`（`Elo ~1000`，规则贪心入门）/ `训练家`（`Elo ~1440`，轻量公平蒙特卡洛 ISMC-72）/ `馆主`（`Elo ~1630`，深度公平信息集蒙特卡洛 ISMC-320 + CRN 降方差）/ `四天王`（`Elo ~1990`，PokeZero `v3` 纯神经网络直觉落子，~2ms 瞬发）/ `冠军`（`Elo ~2340`，内置零依赖 C++17 ARM64 NEON INT8 `SDOT` + 4 线程并行 `4×1,024 = 4,096` 深层树搜索，2–4 人终极 Boss；未放置权重时四天王与冠军自动平滑降级为馆主 ISMC），严格在脱敏公开状态下搜索，不阻塞 UI 动画。
 
 ### 安卓构建与测试（面向骁龙 8 / `arm64-v8a`）
 
 ```bash
 cd app
 dart run tool/fetch_sprites.dart   # 拉取 55 张宝可梦离线精灵图到 gitignored 的 assets/sprites/
-# 可选：将训练好的 pokezero_uni_v2.fp16.bin 放入 gitignored 的 assets/models/（缺省时冠军档自动降级为大师 ISMC）
+# 可选：将训练好的 pokezero_uni_v3.fp16.bin 放入 gitignored 的 assets/models/（缺省时四天王与冠军档自动降级为馆主 ISMC）
 flutter analyze && flutter test    # 静态检查 + 5,479 步 TS/Dart 黄金对齐 + UI/联机/AI/FFI 测试
 flutter build apk --release --target-platform android-arm64  # 构建纯净 arm64-v8a 骁龙 8 Release APK
 ```

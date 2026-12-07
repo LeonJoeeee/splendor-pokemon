@@ -84,6 +84,7 @@ class TrainConfig:
     lr_max: float = 5e-4
     lr_min: float = 5e-5
     warmup_steps: int = 200
+    reset_schedule: bool = False
     weight_decay: float = 2e-3
     value_label_smoothing: float = 0.06
     grad_clip: float = 1.0
@@ -188,22 +189,62 @@ class ReplayBuffer:
         }
 
 
-def make_torch_eval_fn(model: torch.nn.Module, device: torch.device, use_bf16: bool):
+_COMPILE_PAD_BUCKETS: tuple[int, ...] = (16, 32, 64, 96, 128, 256, 512, 1024, 1536, 2048, 3072, 4096)
+
+
+def make_torch_eval_fn(
+    model: torch.nn.Module,
+    device: torch.device,
+    use_bf16: bool,
+    *,
+    pad_buckets: tuple[int, ...] | None = None,
+):
     """Wraps a PokeZeroNet for batched inference returning NumPy (logits[B,80], win_probs[B,4])."""
     use_amp = use_bf16 and device.type == "cuda"
+    use_cg_mark = pad_buckets is not None and device.type == "cuda" and hasattr(torch.compiler, "cudagraph_mark_step_begin")
+    pad_cache: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
 
     def _eval(obs_g: np.ndarray, obs_c: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        b = int(obs_g.shape[0])
+        if b == 0:
+            return (
+                np.empty((0, NUM_ACTIONS), dtype=np.float32),
+                np.empty((0, MAX_SEATS), dtype=np.float32),
+            )
+        g_in, c_in, m_in = obs_g, obs_c, mask
+        if pad_buckets is not None:
+            pb = next((x for x in pad_buckets if x >= b), None)
+            if pb is not None and pb > b:
+                bufs = pad_cache.get(pb)
+                if bufs is None:
+                    bufs = (
+                        np.empty((pb, GLOBAL_DIM), dtype=np.float32),
+                        np.empty((pb, NUM_CARD_SLOTS, CARD_FEAT_DIM), dtype=np.float32),
+                        np.empty((pb, NUM_ACTIONS), dtype=np.uint8),
+                    )
+                    pad_cache[pb] = bufs
+                g_pad, c_pad, m_pad = bufs
+                g_pad[:b] = obs_g
+                g_pad[b:] = obs_g[0]
+                c_pad[:b] = obs_c
+                c_pad[b:] = obs_c[0]
+                m_pad[:b] = mask
+                m_pad[b:] = mask[0]
+                g_in, c_in, m_in = g_pad, c_pad, m_pad
+
         with torch.inference_mode():
-            g_t = torch.from_numpy(obs_g).to(device, non_blocking=True)
-            c_t = torch.from_numpy(obs_c).to(device, non_blocking=True)
-            m_t = torch.from_numpy(mask).to(device, non_blocking=True)
+            g_t = torch.from_numpy(g_in).to(device, non_blocking=True)
+            c_t = torch.from_numpy(c_in).to(device, non_blocking=True)
+            m_t = torch.from_numpy(m_in).to(device, non_blocking=True)
+            if use_cg_mark:
+                torch.compiler.cudagraph_mark_step_begin()
             if use_amp:
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                     out = model(g_t, c_t, m_t)
             else:
                 out = model(g_t, c_t, m_t)
-            logits = out["policy_logits"].float().cpu().numpy()
-            win_probs = out["win_probs"].float().cpu().numpy()
+            logits = out["policy_logits"][:b].float().cpu().numpy()
+            win_probs = out["win_probs"][:b].float().cpu().numpy()
             return logits, win_probs
 
     return _eval
@@ -457,25 +498,40 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
     start_iter = 1
     global_step = 0
     total_games_so_far = 0
+    stage_start_iter = 1
 
     if ckpt is not None:
         model.load_state_dict(ckpt["model_state_dict"])
         ema_model.load_state_dict(ckpt["ema_state_dict"])
-        optimizer.load_state_dict(ckpt["optimizer_state_dict"])
-        for pg in optimizer.param_groups:
-            pg["weight_decay"] = cfg.weight_decay
         start_iter = int(ckpt["iteration"]) + 1
-        global_step = int(ckpt["global_step"])
+        if not cfg.reset_schedule:
+            optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+            for pg in optimizer.param_groups:
+                pg["weight_decay"] = cfg.weight_decay
+            global_step = int(ckpt["global_step"])
+            stage_start_iter = int(ckpt.get("stage_start_iter", 1))
+        else:
+            global_step = 0
+            stage_start_iter = start_iter
         total_games_so_far = int(ckpt.get("total_games", 0))
-        print(f"[resume] Loaded {resume_path} -> starting at iter {start_iter}, step {global_step}", flush=True)
+        print(
+            f"[resume] Loaded {resume_path} -> starting at iter {start_iter}, "
+            f"step {global_step}, stage_start_iter={stage_start_iter} "
+            f"(reset_schedule={cfg.reset_schedule})",
+            flush=True,
+        )
 
     infer_model: torch.nn.Module = ema_model
     train_model: torch.nn.Module = model
+    infer_pad_buckets: tuple[int, ...] | None = None
     if cfg.use_compile and device.type == "cuda":
-        infer_model = torch.compile(ema_model)
-        train_model = torch.compile(model)
+        # CUDA-graphed static-bucket inference accelerates self-play ~1.45x;
+        # keep train_model eager (only ~0.5% of wall time) to avoid compile overhead.
+        infer_model = torch.compile(ema_model, mode="reduce-overhead")
+        infer_pad_buckets = _COMPILE_PAD_BUCKETS
 
-    total_train_steps = cfg.total_iterations * cfg.train_steps_per_iter
+    stage_iters = max(1, cfg.total_iterations - stage_start_iter + 1)
+    total_train_steps = stage_iters * cfg.train_steps_per_iter
 
     def get_lr(step: int) -> float:
         if step < cfg.warmup_steps:
@@ -611,7 +667,7 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
         }
         if cfg.eval_every > 0 and cfg.eval_seeds > 0:
             ema_model.eval()
-            ws_eval_fn = make_torch_eval_fn(infer_model, device, cfg.use_bf16)
+            ws_eval_fn = make_torch_eval_fn(infer_model, device, cfg.use_bf16, pad_buckets=infer_pad_buckets)
             ws_rec.update(_run_live_arena(ws_eval_fn, cfg))
             print(
                 f"[warmstart]{_format_arena_line(ws_rec, cfg.eval_ch_sims)} "
@@ -629,7 +685,7 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
         for it in range(start_iter, cfg.total_iterations + 1):
             t_sp0 = time.perf_counter()
             ema_model.eval()
-            eval_fn = make_torch_eval_fn(infer_model, device, cfg.use_bf16)
+            eval_fn = make_torch_eval_fn(infer_model, device, cfg.use_bf16, pad_buckets=infer_pad_buckets)
 
             games_before, turns_before, stale_before = pool.stats()
             target_games = games_before + cfg.games_per_iter
@@ -748,13 +804,14 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
             # ---- Periodic Live Arena Evaluation ----
             if cfg.eval_every > 0 and cfg.eval_seeds > 0 and (it % cfg.eval_every == 0 or it == cfg.total_iterations):
                 ema_model.eval()
-                eval_fn = make_torch_eval_fn(infer_model, device, cfg.use_bf16)
+                eval_fn = make_torch_eval_fn(infer_model, device, cfg.use_bf16, pad_buckets=infer_pad_buckets)
                 rec.update(_run_live_arena(eval_fn, cfg))
 
             # ---- Periodic Checkpointing ----
             if cfg.save_every > 0 and (it % cfg.save_every == 0 or it == cfg.total_iterations):
                 ckpt_payload = {
                     "iteration": it,
+                    "stage_start_iter": stage_start_iter,
                     "global_step": global_step,
                     "total_games": total_games_so_far,
                     "train_config": asdict(cfg),
@@ -821,10 +878,13 @@ def parse_args() -> tuple[TrainConfig, str | None]:
     p.add_argument("--warmstart-subsample", type=float, default=0.35)
     p.add_argument("--num-games", type=int, default=1024)
     p.add_argument("--fast-worlds", type=int, default=1)
+    p.add_argument("--fast-m", type=int, default=4)
     p.add_argument("--fast-sims", type=int, default=24)
     p.add_argument("--full-worlds", type=int, default=2)
+    p.add_argument("--full-m", type=int, default=8)
     p.add_argument("--full-sims", type=int, default=128)
     p.add_argument("--full-prob", type=float, default=0.25)
+    p.add_argument("--reset-schedule", action="store_true")
     p.add_argument("--iters", type=int, default=100)
     p.add_argument("--games-per-iter", type=int, default=2000)
     p.add_argument("--replay-capacity", type=int, default=700_000)
@@ -864,10 +924,13 @@ def parse_args() -> tuple[TrainConfig, str | None]:
         warmstart_subsample=args.warmstart_subsample,
         num_concurrent_games=args.num_games,
         fast_worlds=args.fast_worlds,
+        fast_m=args.fast_m,
         fast_sims=args.fast_sims,
         full_worlds=args.full_worlds,
+        full_m=args.full_m,
         full_sims=args.full_sims,
         full_prob=args.full_prob,
+        reset_schedule=args.reset_schedule,
         total_iterations=args.iters,
         games_per_iter=args.games_per_iter,
         replay_capacity=args.replay_capacity,

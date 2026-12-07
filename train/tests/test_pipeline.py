@@ -272,6 +272,26 @@ def test_smoke_training_resume_and_fp16_export(tmp_path: Path) -> None:
     assert summary2["iter"] == 2
     assert summary2["global_step"] == 8
 
+    # Verify --reset-schedule resets global_step for a new distillation stage while keeping iter & total_games continuous!
+    cfg3 = TrainConfig(
+        **{**cfg.__dict__, "total_iterations": 4, "reset_schedule": True, "eval_every": 0, "warmup_steps": 1}
+    )
+    # Run iter 3 only first, then resume iter 4 WITHOUT --reset-schedule and verify stage_start_iter=3 persists!
+    cfg3a = TrainConfig(**{**cfg3.__dict__, "total_iterations": 3})
+    summary3 = run_training(cfg3a, resume_path=str(out_dir / "checkpoints" / "latest.pt"))
+    assert summary3["iter"] == 3
+    assert summary3["global_step"] == cfg3a.train_steps_per_iter
+    assert summary3["total_games"] > summary2["total_games"]
+
+    cfg4 = TrainConfig(
+        **{**cfg.__dict__, "total_iterations": 4, "reset_schedule": False, "eval_every": 0, "warmup_steps": 1}
+    )
+    summary4 = run_training(cfg4, resume_path=str(out_dir / "checkpoints" / "latest.pt"))
+    assert summary4["iter"] == 4
+    assert summary4["global_step"] == 2 * cfg4.train_steps_per_iter
+    # Stage spans iters 3..4 (8 steps total), so at step 8 cosine decay must reach lr_min exactly!
+    assert abs(summary4["lr"] - cfg4.lr_min) < 1e-6
+
 
 def test_seat_rotated_stats_and_4p_exact_symmetry() -> None:
     scores_2p = np.array([1.0, 0.5, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.5, 0.5], dtype=np.float32)
@@ -466,3 +486,36 @@ def test_player_count_sigma_and_puct_scaling():
         f"Expected 4P (2/N scaled c_puct) to exploit +0.08 Q advantage more sharply than 2P: "
         f"4P={red_share[4]:.3f}, 2P={red_share[2]:.3f}"
     )
+
+
+def test_padded_eval_fn_matches_unpadded() -> None:
+    """Static bucket padding for CUDA-graphed inference must match unpadded outputs exactly."""
+    torch.manual_seed(17)
+    model = PokeZeroNet().eval()
+    eval_ref = make_torch_eval_fn(model, torch.device("cpu"), use_bf16=False)
+    eval_pad = make_torch_eval_fn(model, torch.device("cpu"), use_bf16=False, pad_buckets=(8, 16))
+
+    # Build 20 realistic positions across 2P/3P/4P
+    gs, cs, ms = [], [], []
+    for idx in range(20):
+        g = SingleGame(seed=2026 + idx * 19, num_players=(2, 3, 4)[idx % 3])
+        obs_g, obs_c = g.encode_obs(g.current_player)
+        gs.append(obs_g)
+        cs.append(obs_c)
+        ms.append(g.legal_mask())
+        g.close()
+    obs_g_all = np.stack(gs)
+    obs_c_all = np.stack(cs)
+    mask_all = np.stack(ms)
+
+    for b in (0, 1, 5, 8, 13, 20):
+        g_b = obs_g_all[:b]
+        c_b = obs_c_all[:b]
+        m_b = mask_all[:b]
+        l_ref, w_ref = eval_ref(g_b, c_b, m_b)
+        l_pad, w_pad = eval_pad(g_b, c_b, m_b)
+        assert l_pad.shape == (b, 80) and w_pad.shape == (b, 4)
+        if b > 0:
+            valid = m_b > 0
+            assert float(np.max(np.abs(l_ref[valid] - l_pad[valid]))) < 1e-5
+            assert float(np.max(np.abs(w_ref - w_pad))) < 1e-5
