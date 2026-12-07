@@ -631,11 +631,40 @@ class RoomHost {
       delay = isSubStep ? pace.subStepDelay : pace.turnDelay;
     }
     _autoTimer?.cancel();
-    _autoTimer = Timer(delay, () => _runAutoStep(gen));
+    Future<({GameAction? action, bool ok})>? prefetched;
+    final expectedGame = _game!;
+    if (useIsolateAi && overrideDelay == null) {
+      final seat = _currentSeat();
+      if (seat != null && seat.kind == SeatKind.ai) {
+        prefetched =
+            chooseAiMoveAsync(expectedGame, difficulty: seat.aiDifficulty).then(
+          (action) => (action: action, ok: true),
+          onError: (Object _) => (action: null, ok: false),
+        );
+        unawaited(prefetched);
+      }
+    }
+    _autoTimer = Timer(
+      delay,
+      () => _runAutoStep(
+        gen,
+        expectedGame: expectedGame,
+        prefetchedAction: prefetched,
+      ),
+    );
   }
 
-  Future<void> _runAutoStep(int gen) async {
-    if (_disposed || gen != _autoGen || !_started || _game == null || _game!.isGameOver) {
+  Future<void> _runAutoStep(
+    int gen, {
+    GameState? expectedGame,
+    Future<({GameAction? action, bool ok})>? prefetchedAction,
+  }) async {
+    if (_disposed ||
+        gen != _autoGen ||
+        !_started ||
+        _game == null ||
+        _game!.isGameOver ||
+        (expectedGame != null && !identical(_game, expectedGame))) {
       return;
     }
     if (!_shouldAutoActNow()) return;
@@ -647,12 +676,28 @@ class RoomHost {
         ? '${seat.name}(离线代打)'
         : seat.name;
 
-    final action = useIsolateAi
-        ? await chooseAiMoveAsync(snapshot, difficulty: diff)
-        : chooseAiMoveSync(snapshot, difficulty: diff);
+    GameAction? action;
+    if (prefetchedAction != null) {
+      final res = await prefetchedAction;
+      if (_disposed ||
+          gen != _autoGen ||
+          _game == null ||
+          (expectedGame != null && !identical(_game, expectedGame))) {
+        return;
+      }
+      action = res.ok ? res.action : chooseAiMoveSync(snapshot, difficulty: diff);
+    } else {
+      action = useIsolateAi
+          ? await chooseAiMoveAsync(snapshot, difficulty: diff)
+          : chooseAiMoveSync(snapshot, difficulty: diff);
+    }
 
     final committed = await _serialized<bool>(() async {
-      if (_disposed || gen != _autoGen || _game == null || _game!.isGameOver) {
+      if (_disposed ||
+          gen != _autoGen ||
+          _game == null ||
+          _game!.isGameOver ||
+          (expectedGame != null && !identical(_game, expectedGame))) {
         return false;
       }
       // Re-check that the seat still requires auto-play (player may have reconnected).

@@ -386,5 +386,50 @@ void main() {
         );
       },
     );
+
+    test('Human reconnect during AI turn delay does not stall scheduled AI move', () async {
+      final host = RoomHost(
+        roomCode: '777888',
+        hostClientId: 'host_cid',
+        hostName: '房主',
+        disconnectGrace: const Duration(seconds: 10),
+        aiPaceDelay: const Duration(milliseconds: 120),
+        useIsolateAi: false,
+      );
+      addTearDown(host.dispose);
+
+      await host.handleJoin(clientId: 'guest1', name: '小霞', reqId: 'j1');
+      await host.setSeatAi(2, AiDifficulty.casual);
+      expect(await host.startGame(seed: 202), isTrue);
+
+      // Turn 1 (Host P0) -> Turn 2 (Guest P1) -> Turn 3 (AI P2 scheduled with 120ms delay).
+      await host.handleAction(
+        clientId: 'host_cid',
+        reqId: 'a1',
+        expectedVersion: host.version,
+        action: const TakeThreeAction([BallColor.red, BallColor.blue, BallColor.black]),
+      );
+      await host.handleAction(
+        clientId: 'guest1',
+        reqId: 'a2',
+        expectedVersion: host.version,
+        action: const TakeThreeAction([BallColor.pink, BallColor.yellow, BallColor.red]),
+      );
+      expect(host.game!.currentPlayerIndex, equals(2));
+
+      // Guest disconnects & immediately reconnects DURING AI's 120ms delay (bumps _version!).
+      final versionBefore = host.version;
+      await host.markClientDisconnected('guest1');
+      await host.handleJoin(clientId: 'guest1', name: '小霞', reqId: 'j_rejoin');
+      expect(host.version, greaterThan(versionBefore));
+      expect(host.game!.currentPlayerIndex, equals(2));
+
+      // AI P2 MUST still execute its turn cleanly and advance back to Host P0!
+      await _waitUntil(
+        () => host.game!.currentPlayerIndex == 0,
+        timeout: const Duration(seconds: 2),
+        label: 'AI P2 advances turn after guest reconnect',
+      );
+    });
   });
 }
