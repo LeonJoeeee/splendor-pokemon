@@ -1,6 +1,8 @@
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:splendor_pokemon/ai/ai.dart';
 import 'package:splendor_pokemon/data/cards.dart';
@@ -182,11 +184,23 @@ void main() {
     test('Real C++ libpokezero_mobile FFI end-to-end 2P/3P/4P search (when host .so + PZ02 bin provided)', () async {
       final libPath = Platform.environment['POKEZERO_TEST_LIB'];
       final modelPath = Platform.environment['POKEZERO_TEST_MODEL'];
+      final requireNative =
+          Platform.environment['POKEZERO_REQUIRE_NATIVE'] == '1';
+      final anySet = (libPath != null && libPath.isNotEmpty) ||
+          (modelPath != null && modelPath.isNotEmpty);
+      if (!requireNative && !anySet) {
+        return;
+      }
       if (libPath == null ||
+          libPath.isEmpty ||
           modelPath == null ||
+          modelPath.isEmpty ||
           !File(libPath).existsSync() ||
           !File(modelPath).existsSync()) {
-        return;
+        fail(
+          'Native PokeZero test requested/configured but artifact missing: '
+          'POKEZERO_TEST_LIB=$libPath, POKEZERO_TEST_MODEL=$modelPath',
+        );
       }
 
       final bytes = await File(modelPath).readAsBytes();
@@ -228,17 +242,33 @@ void main() {
             g = applyAction(g, decision.action!);
           }
           expect(g.turnNumber, greaterThan(1));
-          // Also verify exact production default budget (2 worlds x 128 sims) and
-          // Champion dispatcher path with native engine active (no silent fallback).
+          // Also verify exact production default budget (4 worlds x 1024 sims = 4096),
+          // multi-threaded bit-exact determinism, D=8 (>4 workers) deadlock freedom,
+          // and Champion dispatcher path with native engine active (no silent fallback).
           if (playerCount == 4 && !g.isGameOver) {
             final fairProd = redactForPlayer(g, g.currentPlayerIndex, determinizeSeed: 999);
-            final prodDecision = await PokeZeroEngine.instance.chooseMoveAsync(
+            final prodDecisionA = await PokeZeroEngine.instance.chooseMoveAsync(
               fairProd,
               pubSeed: 999,
             );
-            expect(prodDecision, isNotNull);
-            expect(prodDecision!.action, isNotNull);
-            expect(() => applyAction(fairProd, prodDecision.action!), returnsNormally);
+            final prodDecisionB = await PokeZeroEngine.instance.chooseMoveAsync(
+              fairProd,
+              pubSeed: 999,
+            );
+            expect(prodDecisionA, isNotNull);
+            expect(prodDecisionB, isNotNull);
+            expect(prodDecisionA!.action, equals(prodDecisionB!.action));
+            expect(prodDecisionA.rootWinProbs, equals(prodDecisionB.rootWinProbs));
+            expect(() => applyAction(fairProd, prodDecisionA.action!), returnsNormally);
+
+            final d8Decision = await PokeZeroEngine.instance.chooseMoveAsync(
+              fairProd,
+              pubSeed: 1001,
+              numWorlds: 8,
+              totalSims: 256,
+            );
+            expect(d8Decision, isNotNull);
+            expect(d8Decision!.action, isNotNull);
 
             final dispatched = await chooseAiMoveAsync(
               g,
@@ -248,6 +278,107 @@ void main() {
             expect(() => applyAction(g, dispatched!), returnsNormally);
           }
         }
+        // Verify new Turbo native engine symbols (pz_mobile_get_stats) actually execute
+        // >1024 evaluations under 4x1024=4096 default budget (not silently clamped to 1024)
+        // and hit the cross-turn/cross-world public NN cache on repeated search!
+        final nativeLib = DynamicLibrary.open(libPath);
+        final loadFile = nativeLib.lookupFunction<
+            Pointer<Void> Function(Pointer<Utf8>),
+            Pointer<Void> Function(Pointer<Utf8>)>('pz_mobile_load_file');
+        final freeModel = nativeLib.lookupFunction<
+            Void Function(Pointer<Void>),
+            void Function(Pointer<Void>)>('pz_mobile_free');
+        final chooseNative = nativeLib.lookupFunction<
+            Int32 Function(Pointer<Void>, Pointer<Int32>, Uint64, Int32, Int32,
+                Pointer<Int32>, Pointer<Float>),
+            int Function(Pointer<Void>, Pointer<Int32>, int, int, int,
+                Pointer<Int32>, Pointer<Float>)>('pz_mobile_choose_action');
+        final getStats = nativeLib.lookupFunction<
+            Int32 Function(Pointer<Void>, Pointer<Uint64>),
+            int Function(Pointer<Void>, Pointer<Uint64>)>('pz_mobile_get_stats');
+
+        final pathPtr = modelPath.toNativeUtf8();
+        final modelPtr = loadFile(pathPtr);
+        calloc.free(pathPtr);
+        expect(modelPtr, isNot(equals(nullptr)));
+        final statePtr = calloc<Int32>(kPublicStateIntCount);
+        final outActPtr = calloc<Int32>(8);
+        final outWinPtr = calloc<Float>(4);
+        final statsPtr = calloc<Uint64>(4);
+        try {
+          final gStat = createGame(
+            cards: allCards,
+            players: [
+              for (var i = 0; i < 4; i++)
+                PlayerSeed(id: 's$i', name: 'S$i', isAI: true),
+            ],
+            seed: 4242,
+          );
+          statePtr
+              .asTypedList(kPublicStateIntCount)
+              .setAll(0, packPublicState(gStat));
+          final rc1 = chooseNative(
+            modelPtr,
+            statePtr,
+            4242,
+            PokeZeroEngine.defaultWorlds,
+            PokeZeroEngine.defaultSims,
+            outActPtr,
+            outWinPtr,
+          );
+          expect(rc1, equals(1));
+          expect(getStats(modelPtr, statsPtr), equals(0));
+          final evals1 = statsPtr[0];
+          final hits1 = statsPtr[1];
+          // Must exceed the legacy 1024 sim clamp (even with exact early stopping, 4x1024 runs >2048 total).
+          expect(evals1 + hits1, greaterThan(1500));
+
+          // Second identical call must hit the persistent public NN cache cleanly!
+          final rc2 = chooseNative(
+            modelPtr,
+            statePtr,
+            4242,
+            PokeZeroEngine.defaultWorlds,
+            PokeZeroEngine.defaultSims,
+            outActPtr,
+            outWinPtr,
+          );
+          expect(rc2, equals(1));
+          expect(getStats(modelPtr, statsPtr), equals(0));
+          expect(statsPtr[1], greaterThan(hits1));
+        } finally {
+          freeModel(modelPtr);
+          calloc.free(statePtr);
+          calloc.free(outActPtr);
+          calloc.free(outWinPtr);
+          calloc.free(statsPtr);
+        }
+
+        // Verify clean dispose() ack handshake + re-initialization of native thread pool.
+        await PokeZeroEngine.instance.dispose();
+        expect(PokeZeroEngine.instance.isReady, isFalse);
+        final reinitOk = await PokeZeroEngine.instance.initWithBytes(
+          bytes,
+          overrideLibPath: libPath,
+        );
+        expect(reinitOk, isTrue);
+        expect(PokeZeroEngine.instance.isReady, isTrue);
+        final gAfter = createGame(
+          cards: allCards,
+          players: [
+            for (var i = 0; i < 2; i++)
+              PlayerSeed(id: 'r$i', name: 'R$i', isAI: true),
+          ],
+          seed: 8888,
+        );
+        final postReinit = await PokeZeroEngine.instance.chooseMoveAsync(
+          gAfter,
+          pubSeed: 8888,
+          numWorlds: 4,
+          totalSims: 128,
+        );
+        expect(postReinit, isNotNull);
+        expect(postReinit!.action, isNotNull);
       } finally {
         await PokeZeroEngine.instance.dispose();
         expect(PokeZeroEngine.instance.isReady, isFalse);

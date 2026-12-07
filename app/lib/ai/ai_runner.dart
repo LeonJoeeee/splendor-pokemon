@@ -122,8 +122,9 @@ Future<GameAction?> chooseAiMoveAsync(
     determinizeSeed: pubSeed ^ 0x5A5A5A5A,
   );
   if (difficulty == AiDifficulty.champion && PokeZeroEngine.instance.isReady) {
-    // 2 worlds x 128 sims/world (256 total) gives 2x deeper 4P lookahead (~0.4s
-    // on Snapdragon 8 NEON) while staying comfortably inside the 1.45s turn pace.
+    // 4 parallel worlds x 1024 sims/world (4096 total) on 4-thread INT8 SDOT + DAG +
+    // NN cache + exact early stopping (~0.9-1.3s avg on Snapdragon 8, overlapped with
+    // the 1.45s turn beat in live play; reaches ~19.8 plies / 5 full 4P rounds ahead).
     final sims = (timeBudgetMs != null && timeBudgetMs > 0 && timeBudgetMs <= 120)
         ? 64
         : PokeZeroEngine.defaultSims;

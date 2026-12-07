@@ -304,6 +304,13 @@ void _pokeZeroIsolateMain(List<Object?> initMsg) {
       cmdPort.close();
       return;
     }
+    if (message is List && message.isNotEmpty && message[0] == 'CLOSE') {
+      final ackPort = message.length > 1 ? message[1] as SendPort? : null;
+      handle.dispose();
+      cmdPort.close();
+      ackPort?.send(true);
+      return;
+    }
     final req = message as List<Object?>;
     final respPort = req[0] as SendPort;
     final stateTransfer = req[1] as TransferableTypedData;
@@ -386,8 +393,8 @@ class PokeZeroEngine {
     }
   }
 
-  static const int defaultWorlds = 2;
-  static const int defaultSims = 256;
+  static const int defaultWorlds = 4;
+  static const int defaultSims = 4096;
 
   final Set<ReceivePort> _pendingPorts = {};
 
@@ -466,14 +473,20 @@ class PokeZeroEngine {
   Future<void> dispose() async {
     _setReady(false);
     final port = _workerPort;
+    final isolate = _isolate;
     _workerPort = null;
-    if (port != null) {
-      try {
-        port.send('CLOSE');
-      } catch (_) {}
-    }
-    _isolate?.kill(priority: Isolate.beforeNextEvent);
     _isolate = null;
+    if (port != null) {
+      final ackPort = ReceivePort();
+      try {
+        port.send(['CLOSE', ackPort.sendPort]);
+        await ackPort.first.timeout(const Duration(seconds: 6));
+      } catch (_) {
+      } finally {
+        ackPort.close();
+      }
+    }
+    isolate?.kill(priority: Isolate.beforeNextEvent);
     // Unblock any in-flight chooseMoveAsync calls immediately instead of hanging.
     for (final p in List<ReceivePort>.of(_pendingPorts)) {
       try {

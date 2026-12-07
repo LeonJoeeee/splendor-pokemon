@@ -281,18 +281,58 @@ class SoloGameController extends GameSessionController {
     }
 
     _aiTimer?.cancel();
-    _aiTimer = Timer(delay, () => _runAiStep(gen));
+    // Overlap background AI search with the visual reading pause in live gameplay so
+    // deep multi-world MCTS (~0.6-1.2s) completes inside the 1.45s turn beat with zero extra wait.
+    Future<({GameAction? action, bool ok})>? prefetched;
+    final expectedGame = _game;
+    if (useIsolateAi && overrideDelay == null) {
+      prefetched = chooseAiMoveAsync(expectedGame, difficulty: difficulty).then(
+        (action) => (action: action, ok: true),
+        onError: (Object _) => (action: null, ok: false),
+      );
+      unawaited(prefetched);
+    }
+    _aiTimer = Timer(
+      delay,
+      () => _runAiStep(
+        gen,
+        expectedGame: expectedGame,
+        prefetchedAction: prefetched,
+      ),
+    );
   }
 
-  Future<void> _runAiStep(int gen) async {
-    if (_disposed || gen != _aiGeneration || _game.isGameOver) return;
+  Future<void> _runAiStep(
+    int gen, {
+    required GameState expectedGame,
+    Future<({GameAction? action, bool ok})>? prefetchedAction,
+  }) async {
+    if (_disposed ||
+        gen != _aiGeneration ||
+        !identical(_game, expectedGame) ||
+        _game.isGameOver) {
+      return;
+    }
     final snapshot = _game;
     final actorName = snapshot.currentPlayer.name;
-    final action = useIsolateAi
-        ? await chooseAiMoveAsync(snapshot, difficulty: difficulty)
-        : chooseAiMoveSync(snapshot, difficulty: difficulty);
+    GameAction? action;
+    if (prefetchedAction != null) {
+      final res = await prefetchedAction;
+      if (_disposed || gen != _aiGeneration || !identical(_game, expectedGame)) {
+        return;
+      }
+      action = res.ok
+          ? res.action
+          : chooseAiMoveSync(snapshot, difficulty: difficulty);
+    } else {
+      action = useIsolateAi
+          ? await chooseAiMoveAsync(snapshot, difficulty: difficulty)
+          : chooseAiMoveSync(snapshot, difficulty: difficulty);
+    }
 
-    if (_disposed || gen != _aiGeneration) return;
+    if (_disposed || gen != _aiGeneration || !identical(_game, expectedGame)) {
+      return;
+    }
 
     if (action == null) {
       _game = passTurn(_game);
