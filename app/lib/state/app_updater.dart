@@ -1,4 +1,4 @@
-// Self-hosted OTA App Updater (designed for private Tailscale / LAN / custom
+// Self-hosted OTA App Updater (designed for LAN / private VPN / custom
 // HTTPS JSON feeds — zero personal IPs or secrets hardcoded in public repo).
 // Fetches `latest.json`, verifies versionCode + SHA-256, streams APK download
 // with cancellation & progress reporting, and invokes Android's FileProvider

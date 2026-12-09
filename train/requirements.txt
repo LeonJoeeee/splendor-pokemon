@@ -1,0 +1,5 @@
+# Python dependencies for PokeZero-Uni RL training & test suite (`train/`).
+# Note: `train/scripts/run_golden_verify.py` uses Python stdlib + g++ only.
+numpy>=1.26,<3
+torch>=2.2
+pytest>=8.0

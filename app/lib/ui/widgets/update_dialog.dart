@@ -1,4 +1,4 @@
-// In-app one-tap OTA update dialog: checks latest.json over private Tailscale/
+// In-app one-tap OTA update dialog: checks latest.json over self-hosted LAN/VPN/HTTPS,
 // LAN/custom HTTP(S), streams APK with live MB progress & cancellation, guides
 // first-time Android "Install Unknown Apps" toggle, and verifies SHA-256 before
 // invoking Android's native FileProvider package installer.
@@ -219,10 +219,10 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
   String _friendlyError(Object e) {
     if (e is FormatException) return e.message;
     if (e is SocketException) {
-      return '无法连接到更新源，请确认本机已开启 Tailscale 并可访问更新服务器';
+      return '无法连接到更新源，请确认网络畅通且更新服务器可访问';
     }
     if (e is TimeoutException) {
-      return '连接更新源超时，请确认 Tailscale 已连上后重试';
+      return '连接更新源超时，请检查网络或更新源地址后重试';
     }
     return e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
   }
@@ -285,7 +285,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog>
                   SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      '正在通过 Tailscale / 更新源查询最新版本…',
+                      '正在向更新源查询最新版本…',
                       style: TextStyle(fontSize: 13),
                     ),
                   ),

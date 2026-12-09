@@ -1,0 +1,66 @@
+name: Bug Report
+description: Report a bug in the Android/Tablet app, Web reference engine, or PokeZero RL training stack
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please check existing issues before opening a new one, and **never paste private Agora AppIDs or personal IP addresses**.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of the repository is affected?
+      options:
+        - Android / Tablet App (app/)
+        - Multiplayer (LAN / Agora 4G/5G)
+        - PokeZero AI / Native C++ Engine
+        - Web Reference Engine (src/)
+        - RL Training Pipeline (train/)
+        - Documentation / Build
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version / Commit
+      description: App version (e.g. v2.8.0) or git commit SHA
+      placeholder: "v2.8.0"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device / OS / Environment
+      description: Phone/tablet model + Android version, or OS + Flutter/Node/Python version
+      placeholder: "Xiaomi Pad / Android 15, or Ubuntu 24.04 / Flutter 3.x"
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps (and seed / player count / AI tier if gameplay-related).
+      placeholder: |
+        1. Start a 4P solo game against 冠军 AI
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots (optional)
+      description: Relevant logcat/console output or screenshots.
+      render: shell

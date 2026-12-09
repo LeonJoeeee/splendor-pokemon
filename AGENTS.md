@@ -17,9 +17,11 @@ The owner and three friends want to play *Splendor: Pokémon* effortlessly on An
 - Root reference web/engine: `npm test`, `npm run typecheck`, `npm run build`
 - Mobile app (from `app/`):
   - Fetch offline sprites (gitignored): `dart run tool/fetch_sprites.dart`
+  - Fetch PokeZero v3 model weights (gitignored): `dart run tool/fetch_model.dart`
   - Static analysis & tests: `flutter analyze && flutter test`
   - Android APK build: `flutter build apk --debug` / `flutter build apk --release`
-- On `leonserver`, user-space SDKs live at `~/.local/share/sdks/{flutter,jdk17,android-sdk}`.
+- C++17 Golden Oracle check: `python3 train/scripts/run_golden_verify.py`
+- On local dev hosts without global SDKs on `PATH`, user-space SDKs may live under `~/.local/share/sdks/{flutter,jdk17,android-sdk}`.
 
 ## Gotchas
 

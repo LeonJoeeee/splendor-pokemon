@@ -1,4 +1,4 @@
-"""Unified 2P/3P/4P MaxN pipeline tests (strictly CPU-only — zero leonserver GPU usage).
+"""Unified 2P/3P/4P MaxN pipeline tests (strictly CPU-only — zero GPU usage).
 
 Verifies:
 1. PokeZeroNet (PZ02) exact 4!^3 * 3!^4 slot-group permutation equivariance, active-seat

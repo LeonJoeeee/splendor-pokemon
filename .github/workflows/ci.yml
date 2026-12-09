@@ -55,11 +55,28 @@ jobs:
           flutter analyze
           flutter test
 
+  train-cpp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Verify C++17 parity against Golden Oracle fixture & card sync
+        run: python3 train/scripts/run_golden_verify.py
+      - name: Build training and mobile C++17 native libraries (-Werror)
+        run: |
+          g++ -std=c++17 -O3 -fopenmp -Wall -Wextra -Werror -shared -fPIC \
+            train/cpp/mcts_lib.cpp -o /tmp/libpokezero.so
+          g++ -std=c++17 -O3 -Wall -Wextra -Werror -shared -fPIC \
+            -Itrain/cpp app/android/app/src/main/cpp/pokezero_mobile.cpp \
+            -o /tmp/libpokezero_mobile.so -lm -pthread
+
   merged-result:
     name: merged-result / ${{ github.event.pull_request.base.sha }} / ${{ github.event.pull_request.head.sha }}
     if: github.event_name == 'pull_request'
-    needs: [test, flutter-app]
+    needs: [test, flutter-app, train-cpp]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - run: echo "this exact merge of base and head passed the test job"
+      - run: echo "this exact merge of base and head passed test, flutter-app, and train-cpp jobs"

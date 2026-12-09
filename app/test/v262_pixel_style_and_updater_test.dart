@@ -266,13 +266,13 @@ void main() {
     });
   });
 
-  group('v2.6.2 Self-Hosted Tailscale OTA Updater', () {
+  group('v2.6.2 Self-Hosted OTA Updater', () {
     // Exact SHA-256 of List.generate(65536, (i) => i & 0xFF).
     const validSha =
         '7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2';
 
     test('UpdateManifest validates sha256, resolves relative apkFile, and rejects non-http schemes', () {
-      final feed = Uri.parse('http://127.0.0.1:18765/latest.json');
+      final feed = Uri.parse('http://127.0.0.1:18080/latest.json');
       final m = UpdateManifest.fromJson(
         {
           'versionCode': 3603,
@@ -284,7 +284,7 @@ void main() {
         },
         feedUri: feed,
       );
-      expect(m.apkUri.toString(), 'http://127.0.0.1:18765/splendor-pokemon-v2.6.3-arm64-v8a.apk');
+      expect(m.apkUri.toString(), 'http://127.0.0.1:18080/splendor-pokemon-v2.6.3-arm64-v8a.apk');
       expect(m.sha256, validSha);
       expect(m.notes, ['修复A', '优化B']);
 
@@ -447,14 +447,14 @@ void main() {
 
     testWidgets('HomeScreen displays update banner, handles permission prompt & one-tap upgrade with zero overflow', (tester) async {
       SharedPreferences.setMockInitialValues({
-        'pref_update_feed_url': 'http://127.0.0.1:18765/latest.json',
+        'pref_update_feed_url': 'http://127.0.0.1:18080/latest.json',
       });
 
       final current = const AppVersionInfo(versionCode: 3602, versionName: '2.6.2');
       final manifest = UpdateManifest(
         versionCode: 3603,
         versionName: '2.6.3',
-        apkUri: Uri.parse('http://127.0.0.1:18765/splendor-pokemon-v2.6.3.apk'),
+        apkUri: Uri.parse('http://127.0.0.1:18080/splendor-pokemon-v2.6.3.apk'),
         sha256: validSha,
         sizeBytes: 105 * 1024 * 1024,
         publishedAt: '2026-12-06T08:00:00Z',

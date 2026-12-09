@@ -41,7 +41,7 @@ from .stats import summarize_seat_rotated_scores
 
 @dataclass
 class TrainConfig:
-    out_dir: str = "/data/splendor-pokemon-rl/pokezero_uni_v1"
+    out_dir: str = "runs/pokezero_uni"
     device: str = "cuda"
     use_bf16: bool = True
     use_compile: bool = False
@@ -861,7 +861,7 @@ def run_training(cfg: TrainConfig, resume_path: str | None = None) -> dict:
 
 def parse_args() -> tuple[TrainConfig, str | None]:
     p = argparse.ArgumentParser(description="Train PokeZero-Uni (2P/3P/4P) MaxN Gumbel-AlphaZero")
-    p.add_argument("--out-dir", type=str, default="/data/splendor-pokemon-rl/pokezero_uni_v1")
+    p.add_argument("--out-dir", type=str, default="runs/pokezero_uni")
     p.add_argument("--device", type=str, default="cuda")
     p.add_argument("--no-bf16", action="store_true")
     p.add_argument("--compile", action="store_true")

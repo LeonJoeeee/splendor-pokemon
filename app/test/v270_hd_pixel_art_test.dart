@@ -50,7 +50,7 @@ class _FixedSettingsStore extends AppSettingsStore {
   @override
   Future<AppSettings> load() async => const AppSettings(
         playerName: '小智',
-        updateFeedUrl: 'http://127.0.0.1:18765/latest.json',
+        updateFeedUrl: 'http://127.0.0.1:18080/latest.json',
       );
 }
 
@@ -259,7 +259,7 @@ void main() {
           manifest: UpdateManifest(
             versionCode: 3701,
             versionName: '2.7.1-beta.1',
-            apkUri: Uri.parse('http://127.0.0.1:18765/app.apk'),
+            apkUri: Uri.parse('http://127.0.0.1:18080/app.apk'),
             sha256: 'a' * 64,
             sizeBytes: 100 * 1024 * 1024,
             publishedAt: '2026-12-06T12:00:00Z',

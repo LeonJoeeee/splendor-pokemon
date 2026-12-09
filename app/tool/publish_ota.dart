@@ -1,5 +1,5 @@
 // Atomically stages a release APK + `latest.json` manifest into a local OTA
-// directory (e.g. served over private Tailscale HTTP) and prunes older APKs.
+// directory (e.g. served over LAN / private VPN HTTP(S)) and prunes older APKs.
 // Zero hardcoded IPs or secrets — safe to keep in public repo.
 //
 // Usage (from app/):

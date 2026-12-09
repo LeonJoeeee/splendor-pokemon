@@ -2,3 +2,6 @@ cpp/*.so
 __pycache__/
 *.pyc
 .pytest_cache/
+runs/
+*.pt
+*.fp16.bin
