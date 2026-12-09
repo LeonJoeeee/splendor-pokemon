@@ -86,7 +86,7 @@ flutter run --android-project-arg="abiFilters=arm64-v8a;x86_64"
 | `dart run tool/fetch_sprites.dart [--force]` | Downloads and losslessly square-trims the 56 Pokémon artwork PNGs into gitignored `assets/sprites/` |
 | `dart run tool/fetch_model.dart [--url URL] [--force]` | Downloads `pokezero_uni_v3.fp16.bin` from GitHub Releases, verifies SHA-256, and prunes older weight files |
 | `dart run tool/sync_cards.dart` | Regenerates `lib/data/cards.dart` from the authoritative root `../src/data/cards.ts` |
-| `dart run tool/publish_ota.dart --apk <file> --out-dir <dir> --version-name <x.y.z> --version-code <int>` | Stages a release APK + SHA-256 `latest.json` manifest for self-hosted LAN/Tailscale/HTTPS OTA updates |
+| `dart run tool/publish_ota.dart --apk <file> --out-dir <dir> --version-name <x.y.z> --version-code <int>` | Stages a release APK + SHA-256 `latest.json` manifest for self-hosted LAN/VPN/HTTPS OTA updates |
 | `python3 tool/gen_audio.py` | Regenerates the 100% original 16-bit BGM & SFX assets in `assets/audio/` |
 | `python3 tool/gen_app_icon.py` | Regenerates the procedural 32-Bit pixel Poké Ball Android adaptive launcher icons |
 | `dart run tool/benchmark_ai.dart` | Runs standalone pure-Dart / FFI AI benchmarks across tiers |

@@ -116,7 +116,7 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() => _availableUpdate = null);
       }
     } catch (_) {
-      // Silent background probe: never annoy the user when offline or Tailscale is off.
+      // Silent background probe: never annoy the user when offline or update server is unreachable.
     }
   }
 
@@ -352,7 +352,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   controller: updateUrlCtrl,
                   decoration: const InputDecoration(
                     labelText: '一键升级源地址（latest.json，可选）',
-                    helperText: '支持 Tailscale 内网或自定义 HTTP(S) 更新清单地址',
+                    helperText: '支持局域网 / 自托管内网或自定义 HTTP(S) 更新清单地址',
                     border: OutlineInputBorder(),
                   ),
                 ),
