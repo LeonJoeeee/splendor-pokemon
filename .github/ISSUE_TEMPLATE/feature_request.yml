@@ -1,0 +1,39 @@
+name: Feature Request
+description: Suggest a new feature, UI improvement, platform target, or AI enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Android / Tablet App (app/)
+        - Multiplayer & Voice/Camera
+        - PokeZero AI / RL Training (train/)
+        - Web Reference UI / Engine (src/)
+        - Localization / Accessibility / Docs
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What gameplay or developer problem does this solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it work from a player's or contributor's perspective?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+      description: Any trade-offs or constraints (e.g. mobile ergonomics, zero-server constraint, public-repo asset hygiene).

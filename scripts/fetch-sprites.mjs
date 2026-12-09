@@ -1,8 +1,12 @@
-// 把卡表用到的官方插画下载到 public/sprites/(同源提供,局域网/国内手机可直接看)。
-// 图片版权归原权利人;本目录 gitignore,不进仓库。运行:npm run sprites
+// Download the 55 Pokémon official illustrations referenced by src/data/cards.ts
+// into public/sprites/ (same-origin serving for local/LAN Web runs).
+// Artwork belongs to original rights holders; public/sprites/ is gitignored.
+// Usage: npm run sprites
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = '/Users/leon/Developer/poke';
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const txt = readFileSync(`${ROOT}/src/data/cards.ts`, 'utf8');
 const ids = [...new Set([...txt.matchAll(/"dexId":\s*(\d+)/g)].map((m) => Number(m[1])))].filter(Boolean);
 const dir = `${ROOT}/public/sprites`;

@@ -1,8 +1,16 @@
-// 从 /tmp/splendor.csv 生成 src/data/cards.ts，并从 PokéAPI 补全 dexId 与中文名。
-import { readFileSync, writeFileSync } from 'node:fs';
+// Generate src/data/cards.ts from a card-table CSV and enrich dexId/Chinese names via PokéAPI.
+// Usage: node scripts/gen-cards.mjs [path/to/splendor.csv]
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const CSV = '/tmp/splendor.csv';
-const OUT = '/Users/leon/Developer/poke/src/data/cards.ts';
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const CSV = process.argv[2] ?? '/tmp/splendor.csv';
+const OUT = resolve(ROOT, 'src/data/cards.ts');
+if (!existsSync(CSV)) {
+  console.error(`Usage: node scripts/gen-cards.mjs <path/to/splendor.csv>\nFile not found: ${CSV}`);
+  process.exit(1);
+}
 
 const COLOR = { Red: 'red', Blue: 'blue', Black: 'black', Pink: 'pink', Yellow: 'yellow', Purple: 'master' };
 const NAME_OVERRIDE = { Nidoran: 'nidoran-f' }; // CSV 的 Nidoran 为雌性线(→Nidorina→Nidoqueen)

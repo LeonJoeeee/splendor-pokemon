@@ -1,9 +1,18 @@
 {
-  "name": "pokemon-trainer-league",
+  "name": "splendor-pokemon",
   "private": true,
-  "version": "0.4.0",
+  "version": "2.8.0",
   "type": "module",
-  "description": "宝可梦：训练家联盟 — 基于 Splendor 经济的宝可梦主题对战游戏 + 启发式 AI",
+  "description": "Unofficial open-source digital implementation of Splendor: Pokémon — TypeScript Golden Oracle engine & Web UI (with Flutter Android/Tablet app and PokeZero-Uni RL stack).",
+  "license": "MIT",
+  "homepage": "https://github.com/LeonJoeeee/splendor-pokemon#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LeonJoeeee/splendor-pokemon.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LeonJoeeee/splendor-pokemon/issues"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

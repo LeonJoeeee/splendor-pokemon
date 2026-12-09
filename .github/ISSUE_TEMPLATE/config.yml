@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions (Questions, Rules & Strategy)
+    url: https://github.com/LeonJoeeee/splendor-pokemon/discussions
+    about: Ask gameplay, build, or AI training questions and share ideas with the community.
+  - name: Security Policy
+    url: https://github.com/LeonJoeeee/splendor-pokemon/blob/main/SECURITY.md
+    about: How to responsibly report security or hidden-information integrity issues.
